@@ -7,7 +7,9 @@ name: CI
 # binaries it built itself (see `test`), and by runs started by hand.
 # A run needs a single macOS arm64 runner, for Test (aarch64-macos): the
 # conda package for osx-arm64 is cross-built on the Intel runner, and the
-# install script's macOS arm64 check is a step of that test job.
+# install script's macOS arm64 check is a step of that test job. The
+# server and the tests also run under valgrind on Linux (memcheck.yml, the
+# Memcheck job).
 # Pull requests into dev and pushes to dev are not run: their authors run
 # the checks before merging, and dev as a whole is tested by the pull
 # request that releases it (to main), which runs again with each change of
@@ -1596,6 +1598,17 @@ jobs:
   # packaging/install.sh and install.ps1 install published releases (not
   # this run's binaries), the way their users run them: piped from curl
   # into sh, and from Invoke-RestMethod into Invoke-Expression
+  # zfls under valgrind (memcheck.yml), skipped with the tests: when only
+  # files of no-ci.txt changed, or a release reuses a pull request run's
+  # archives (whose run checked it)
+  memcheck:
+    name: Memcheck
+    needs: [version, reuse]
+    if: >-
+      ${{ !cancelled() && needs.version.result == 'success' && needs.reuse.outputs.run_id == ''
+      && needs.version.outputs.ci == 'true' }}
+    uses: ./.github/workflows/memcheck.yml
+
   install-script:
     name: Install script (${{ matrix.os }})
     needs: version
@@ -1678,7 +1691,7 @@ jobs:
   # no check under its legs' names, so those cannot be required themselves.
   ci-result:
     name: CI
-    needs: [version, version-check, reuse, compile, reused-packages, sign-windows, sign-macos, pkg-macos, build, test, conda, install-script]
+    needs: [version, version-check, reuse, compile, reused-packages, sign-windows, sign-macos, pkg-macos, build, test, conda, memcheck, install-script]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
@@ -1695,7 +1708,7 @@ jobs:
 
   release:
     name: Release v${{ needs.version.outputs.version }}
-    needs: [version, reuse, build, test, conda]
+    needs: [version, reuse, build, test, conda, memcheck]
     # with archives a pull request run tested (signed in place by this run,
     # when it signs), or ones this run built and tested on every platform
     if: >-
@@ -1703,7 +1716,7 @@ jobs:
       && ((needs.reuse.outputs.run_id != ''
       && (needs.version.outputs.sign != 'true' || needs.build.result == 'success'))
       || (needs.build.result == 'success' && needs.test.result == 'success'
-      && needs.conda.result == 'success')) }}
+      && needs.conda.result == 'success' && needs.memcheck.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

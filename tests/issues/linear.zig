@@ -24,8 +24,14 @@ fn fresh() counting.Counts {
     return .{ .server = .init(std.testing.allocator), .request = .init(std.testing.allocator) };
 }
 
+/// Under valgrind (memcheck.yml sets ZFLS_VALGRIND), 20 to 50 times slower
+fn underValgrind() bool {
+    return std.testing.environ.contains(std.testing.allocator, "ZFLS_VALGRIND") catch false;
+}
+
 /// Fails unless `job(big)` (`big` is 8 times `small`) allocates and asks for
 /// less than 12 times what `job(small)` does, and takes less than 15 seconds
+/// (not checked under valgrind)
 pub fn expectLinear(comptime job: Job, small: usize, big: usize) !void {
     std.debug.assert(big == small * step);
     var s = fresh();
@@ -40,7 +46,7 @@ pub fn expectLinear(comptime job: Job, small: usize, big: usize) !void {
         std.debug.print("{d} allocations and {d} bytes for {d}, {d} and {d} for {d}: more than {d} times\n", .{ cs.allocs, cs.bytes, small, cb.allocs, cb.bytes, big, linear_limit });
         return error.TestUnexpectedResult;
     }
-    if (took > backstop_s * std.time.ns_per_s) {
+    if (took > backstop_s * std.time.ns_per_s and !underValgrind()) {
         std.debug.print("{d} ms for {d}: more than {d} seconds\n", .{ @divTrunc(took, std.time.ns_per_ms), big, backstop_s });
         return error.TestUnexpectedResult;
     }
