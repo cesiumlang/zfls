@@ -7,28 +7,27 @@ name: Memcheck
 # M_intrinsics, fortls) through the benchmark driver's session, the
 # differential and stress drivers, and the debug adapter against gdb. Each
 # process writes its own log (tests/memcheck/zfls-valgrind.sh); a log with
-# anything in it fails the job. Slow: valgrind makes a program 20 to 50
-# times slower. Start it by hand (`gh workflow run memcheck.yml --ref
-# BRANCH`); it runs weekly on main as well.
+# anything in it fails the job. ci.yml runs it with its tests (its "CI"
+# check, which main requires, fails with it); start it by hand on any
+# branch with `gh workflow run memcheck.yml --ref BRANCH`. The tests that
+# measure time do not check it under valgrind, which makes a program 20 to
+# 50 times slower.
 #
-# Not a gate of any pull request. Findings that are not zfls's are listed in
-# tests/memcheck/zfls.supp with their reason. Zig's allocators map memory
-# themselves, so memcheck sees uninitialized reads, invalid accesses and
-# frees through the C ABI (the debug adapter's and the compiler check's
-# children), not leaks of Zig-allocated memory; helgrind and drd do not see
-# Zig's futex based locks, so their report is informational.
+# Findings that are not zfls's are listed in tests/memcheck/zfls.supp with
+# their reason. Zig's allocators map memory themselves, so memcheck sees
+# uninitialized reads, invalid accesses and frees through the C ABI (the
+# debug adapter's and the compiler check's children), not leaks of
+# Zig-allocated memory; helgrind and drd do not see Zig's futex based
+# locks, so their report is informational.
 
+# (no concurrency group: called from ci.yml, its own would be CI's and
+# cancel the run that called it)
 on:
-  schedule:
-    - cron: "17 3 * * 0"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   ZIG_VERSION: 0.17.1
