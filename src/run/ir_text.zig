@@ -1,5 +1,6 @@
 //! Reading LLVM IR as text, for the patches of LFortran's IR
-//! (lfortran_lines.zig, lfortran_types.zig): lines, metadata ids, fields.
+//! (lfortran_lines.zig, lfortran_control.zig, lfortran_types.zig): lines,
+//! metadata ids, fields, instructions, and the rewrite of their locations.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -44,4 +45,58 @@ pub fn word(s: []const u8) []const u8 {
     var e: usize = 0;
     while (e < s.len and (std.ascii.isAlphanumeric(s[e]) or s[e] == '_')) e += 1;
     return s[0..e];
+}
+
+/// A value computed without effects: `%x = load ...`, not a call
+pub fn isValue(l: []const u8) bool {
+    const t = std.mem.trimStart(u8, l, " ");
+    if (t.len == 0 or t[0] != '%') return false;
+    const eq = std.mem.find(u8, t, " = ") orelse return false;
+    const op = word(t[eq + 3 ..]);
+    return !std.mem.eql(u8, op, "call") and !std.mem.eql(u8, op, "alloca") and !std.mem.eql(u8, op, "invoke");
+}
+
+pub fn isInstruction(l: []const u8) bool {
+    return l.len > 2 and l[0] == ' ' and !isRecord(l) and std.mem.trimStart(u8, l, " ").len > 0 and std.mem.trimStart(u8, l, " ")[0] != ';';
+}
+
+/// `#dbg_declare(...)` and the like
+pub fn isRecord(l: []const u8) bool {
+    return std.mem.startsWith(u8, std.mem.trimStart(u8, l, " "), "#dbg_");
+}
+
+/// The function an instruction calls: `call void @f(...)`
+pub fn callee(l: []const u8) ?[]const u8 {
+    if (!isInstruction(l)) return null;
+    const c = std.mem.find(u8, l, "call ") orelse return null;
+    const at = std.mem.findScalarPos(u8, l, c, '@') orelse return null;
+    const open = std.mem.findScalarPos(u8, l, at, '(') orelse return null;
+    return l[at + 1 .. open];
+}
+
+/// The name of the block a line begins: `then4:`
+pub fn label(l: []const u8) ?[]const u8 {
+    if (l.len == 0 or l[0] == ' ' or l[0] == '!' or l[0] == ';') return null;
+    const colon = std.mem.findScalar(u8, l, ':') orelse return null;
+    if (std.mem.findAny(u8, l[0..colon], " =") != null) return null;
+    return l[0..colon];
+}
+
+/// `lines` with the `!dbg` of the instructions that `assigned` gives a
+/// location replaced by it, then the metadata `added`
+pub fn rewrite(a: Allocator, lines: []const []const u8, assigned: []const ?u64, added: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (lines, assigned) |l, n| {
+        if (n) |id| {
+            const at = std.mem.findLast(u8, l, ", !dbg !").? + ", !dbg !".len;
+            var e = at;
+            while (e < l.len and std.ascii.isDigit(l[e])) e += 1;
+            try out.print(a, "{s}{d}{s}\n", .{ l[0..at], id, l[e..] });
+        } else {
+            try out.appendSlice(a, l);
+            try out.append(a, '\n');
+        }
+    }
+    try out.appendSlice(a, added);
+    return out.items;
 }

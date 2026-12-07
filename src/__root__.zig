@@ -104,6 +104,7 @@ pub const run_kit = @import("run/kit.zig");
 pub const run_command = @import("run/command.zig");
 pub const run_lfortran_ir = @import("run/lfortran_ir.zig");
 pub const run_lfortran_lines = @import("run/lfortran_lines.zig");
+pub const run_lfortran_control = @import("run/lfortran_control.zig");
 pub const run_lfortran_types = @import("run/lfortran_types.zig");
 pub const run_ir_text = @import("run/ir_text.zig");
 pub const run_ir_types = @import("run/ir_types.zig");

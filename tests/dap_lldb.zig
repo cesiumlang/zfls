@@ -121,7 +121,7 @@ pub fn main(init: std.process.Init) !u8 {
     std.debug.print("{s}, {s}\n", .{ setup.program, lldb_dap });
 
     var failed = false;
-    inline for (.{ .{ "a session", walkThrough }, .{ "stopping at the start", atEntry }, .{ "ERROR STOP, not STOP", errorStop }, .{ "gfortran's runtime errors and stops", gfortranRuntime }, .{ "attaching", attach }, .{ "a terminal", terminal } }) |t| {
+    inline for (.{ .{ "a session", walkThrough }, .{ "stopping at the start", atEntry }, .{ "ERROR STOP, not STOP", errorStop }, .{ "LFortran's statements of no line (#1002)", dap_lfortran.control }, .{ "gfortran's runtime errors and stops", gfortranRuntime }, .{ "attaching", attach }, .{ "a terminal", terminal } }) |t| {
         std.debug.print("-- {s}\n", .{t[0]});
         t[1](io, init.gpa, setup) catch |e| {
             std.debug.print("{s}: {s}\n", .{ t[0], @errorName(e) });

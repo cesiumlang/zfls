@@ -1,7 +1,8 @@
 //! `zfls lfortran-ir`: an LFortran program built through its LLVM IR, with
 //! the debug information LFortran's own build leaves out: the lines of
-//! PRINT and WRITE statements (#991, lfortran_lines.zig) and the variables'
-//! types (#366, lfortran_types.zig). LFortran writes the program's IR with
+//! PRINT and WRITE statements (#991, lfortran_lines.zig) and of READ, IF,
+//! CASE, DO WHILE, CYCLE, EXIT and RETURN (#1002, lfortran_control.zig),
+//! and the variables' types (#366, lfortran_types.zig). LFortran writes the program's IR with
 //! its debug metadata (`-g --show-llvm`); zfls patches it, clang (or llc)
 //! compiles it. On Windows (#176), where LFortran writes DWARF only and
 //! refuses `-g`, the IR is marked for CodeView and lld-link links it with
@@ -25,6 +26,7 @@ const Allocator = std.mem.Allocator;
 const stdio = @import("../stdio.zig");
 const paths = @import("../paths.zig");
 const lfortran_lines = @import("lfortran_lines.zig");
+const lfortran_control = @import("lfortran_control.zig");
 const lfortran_types = @import("lfortran_types.zig");
 
 /// The IR for x86-64 Windows, MSVC's ABI
@@ -165,14 +167,15 @@ pub fn main(a: Allocator, io: Io, environ: *const std.process.Environ.Map, args:
     var ir: []u8 = &.{};
     const show = try std.mem.concat(a, []const u8, &.{ &.{ o.lfortran, "-g", "--show-llvm" }, o.rest });
     if (!try step(a, io, environ, show, &ir)) return 1;
-    // 2. the lines of its PRINT and WRITE statements (#991) and the types of
-    // its variables (#366), marked for the debug information, with the
-    // sources' absolute directory
+    // 2. the lines of its PRINT and WRITE statements (#991) and of the others
+    // LFortran gives none (#1002), and the types of its variables (#366),
+    // marked for the debug information, with the sources' absolute directory
     const source = o.rest[o.rest.len - 1];
     const lined = if (Io.Dir.cwd().readFileAlloc(io, source, a, .limited(1 << 26))) |text| blk: {
         const parsed = try lfortran_lines.parse(a, io, source, text);
         const procs = try lfortran_lines.ofParsed(a, parsed.file, parsed.ast);
-        break :blk try lfortran_types.patch(a, try lfortran_lines.patch(a, ir, procs), try lfortran_types.ofAst(a, parsed.ast, procs));
+        const controlled = try lfortran_control.patch(a, ir, try lfortran_control.ofParsed(a, parsed.file, parsed.ast));
+        break :blk try lfortran_types.patch(a, try lfortran_lines.patch(a, controlled, procs), try lfortran_types.ofAst(a, parsed.ast, procs));
     } else |_| ir;
     const cwd = try a.dupe(u8, paths.getCwd());
     std.mem.replaceScalar(u8, cwd, '\\', '/');
