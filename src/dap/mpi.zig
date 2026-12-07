@@ -153,7 +153,8 @@ fn startRanks(s: *Session, a: Allocator) !void {
             s.output(a, try a.print("zfls dap: rank {d}'s gdbserver does not listen on port {d}\n", .{ rank, port }));
             continue;
         }
-        var config = try json.from(a, .{ .type = "fortran", .request = "attach", .name = try a.print("rank {d}", .{rank}), .target = try a.print("localhost:{d}", .{port}) });
+        // (no `type`: the protocol leaves the client's keys out)
+        var config = try json.from(a, .{ .request = "attach", .name = try a.print("rank {d}", .{rank}), .target = try a.print("localhost:{d}", .{port}) });
         // the launch's own settings: the program, its sources, the gdb
         if (launch_args == .object) for ([_][]const u8{ "program", "cwd", "sourceRoot", "gdb", "setupCommands" }) |key| {
             if (launch_args.object.get(key)) |v| try config.object.put(a, key, v);
