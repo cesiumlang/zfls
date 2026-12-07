@@ -145,7 +145,8 @@ fn imagesApart(io: Io, gpa: Allocator, argv: []const []const u8, fc: []const u8,
         defer c.deinit();
         defer c.end(true);
         _ = try c.request("initialize", .{ .adapterID = "fortran", .linesStartAt1 = true, .pathFormat = "path" });
-        const launched = try c.send("launch", .{ .program = exe, .cwd = dir });
+        // two images, not one per core: fewer to fail to map their memory and hang (#999)
+        const launched = try c.send("launch", .{ .program = exe, .cwd = dir, .env = .{ .GFORTRAN_NUM_IMAGES = "2" } });
         _ = try c.event("initialized");
         _ = try c.request("configurationDone", .{});
         _ = try Client.bodyOf(try c.response(launched, "launch"), "launch");
