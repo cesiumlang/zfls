@@ -63,7 +63,9 @@ fn message(p: *Parser, file: ?[]const u8, ln: usize, cn: ?usize, sev: []const u8
     const r = try p.re("\\s*\\[(-W[\\w=-]+)\\]$", .{});
     if (r.search(msg)) |m| {
         const flag = m.group(1).?;
-        const code = if (std.mem.startsWith(u8, flag, "-Werror=")) try p.a.print("-W{s}", .{flag["-Werror=".len..]}) else flag;
+        const named = if (std.mem.startsWith(u8, flag, "-Werror=")) try p.a.print("-W{s}", .{flag["-Werror=".len..]}) else flag;
+        // GCC 17's warnings with levels end in `=` (`-Wunused-but-set-variable=`)
+        const code = std.mem.trimEnd(u8, named, "=");
         try p.push(file, ln, cn, severity(sev), msg[0..m.start(0)], code);
     } else try p.push(file, ln, cn, severity(sev), msg, null);
 }
@@ -235,6 +237,15 @@ test "gfortran: the code of a warning made an error by -Werror is the warning's"
         \\f951.exe: all warnings being treated as errors
     , &.{
         "warn.f90:6:6 error: Possible change of value in conversion from REAL(4) to INTEGER(4) at (1) [-Wconversion]",
+    });
+}
+
+test "gfortran: a warning of levels has its option's name for code" {
+    // the form of GCC 17's warnings with levels; the message is made up
+    try compilers.expectBrief(.gfortran,
+        \\set.f90:3:14: Warning: Unused variable 'x' set but not used at (1) [-Wunused-but-set-variable=]
+    , &.{
+        "set.f90:3:14 warning: Unused variable 'x' set but not used at (1) [-Wunused-but-set-variable]",
     });
 }
 
