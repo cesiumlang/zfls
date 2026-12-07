@@ -60,6 +60,21 @@ fn fyppDiagnostics(comptime args: []const u8) !?[]const u8 {
     return try std.testing.allocator.dupe(u8, sent);
 }
 
+test "fypp then gfortran's cpp: an error after a skipped branch of fypp's lines on its line (#1001)" {
+    try tools.need("fypp");
+    try tools.need("gfortran");
+    // fypp 3.3's markers of the #:for go into the #ifdef branch cpp skips
+    const src = h.File{ .name = "r.fypp", .text = "module r\n  implicit none\ncontains\n  subroutine s()\n#ifdef GPU\n#:for i in range(3)\n    integer :: a${i}$\n#:endfor\n    a0 = 1\n#else\n    integer :: b\n#endif\n    b = 2\n    call undefined_thing(1, 2\n  end subroutine\nend module\n" };
+    const w = try h.Workspace.init(&.{src}, .{ .init_options = "{\"compiler_diagnostics\": \"gfortran\", \"compiler_args\": [\"-cpp\"], \"compiler_fypp\": \"fypp\"}" });
+    defer w.deinit();
+    try w.open("r.fypp", "fortran");
+    const sent = (try w.waitForSent("textDocument/publishDiagnostics", "\"source\":\"gfortran\"", 120)) orelse return error.NoCompilerDiagnostics;
+    // gfortran's, not zfls's own of the unbalanced parenthesis on that line
+    const at = std.mem.find(u8, sent, "\"source\":\"gfortran\"").?;
+    const diag = sent[std.mem.findLast(u8, sent[0..at], "{\"range\":").?..at];
+    try h.expect(std.mem.startsWith(u8, diag, "{\"range\":{\"start\":{\"line\":13,"), "gfortran's error is not on line 14: {s}", .{sent});
+}
+
 test "fypp: its error on its line, none once compiler_fypp_args defines the name (#739)" {
     try tools.need("fypp");
     const failed = (try fyppDiagnostics("[]")) orelse return error.NoFyppDiagnostics;
