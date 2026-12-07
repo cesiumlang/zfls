@@ -26,7 +26,7 @@ program control
     m = m - 1
   end do
   select case (n)                    ! stop
-  case (1)
+  case (1)                           ! stop
     m = 7
   case (3)                           ! stop
     m = 8
@@ -34,6 +34,7 @@ program control
     m = 9
   end select
   call bump(m)
+  call twice(m)
   print *, m
 contains
   subroutine bump(x)
@@ -43,5 +44,10 @@ contains
       return                         ! stop
     end if
     x = 0
+  end subroutine
+  subroutine twice(x)
+    integer, intent(inout) :: x
+    x = 2 * x
+    return                           ! stop
   end subroutine
 end program

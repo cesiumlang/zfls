@@ -1,9 +1,9 @@
 //! The lines of the statements besides PRINT and WRITE (lfortran_lines.zig)
 //! to which LFortran 0.69's `-g` gives no location of their own (#1002,
-//! lfortran/lfortran#19697): IF, ELSE IF, SELECT CASE and CASE (their
-//! conditions; the first CASE's is its SELECT CASE's), DO WHILE and DO
-//! without control (the loop's head), CYCLE, EXIT and RETURN (their branch),
-//! and READ (its runtime calls). Their instructions
+//! lfortran/lfortran#19697): IF, ELSE IF and CASE (their conditions), SELECT
+//! CASE (a jump to its first CASE), DO WHILE and DO without control (the
+//! loop's head), CYCLE, EXIT and RETURN (their branch, in a block of its
+//! own), and READ (its runtime calls). Their instructions
 //! carry the location of the statement before them. For each location,
 //! the statements of these kinds between its line and the next line with a
 //! location are matched in order with the patterns of the instructions that
@@ -152,14 +152,21 @@ pub fn patch(a: Allocator, ir: []const u8, units: []const Unit) ![]const u8 {
     }
     const assigned = try a.alloc(?u64, lines.len);
     @memset(assigned, null);
+    const before = try a.alloc([]const u8, lines.len);
+    @memset(before, "");
     var added: std.ArrayList(u8) = .empty;
     var next_id = max_id + 1;
+    var blocks: usize = 0;
     var i: usize = 0;
     while (i < lines.len) : (i += 1) {
         if (!std.mem.startsWith(u8, lines[i], "define ")) continue;
         const start = i;
         while (i < lines.len and !std.mem.eql(u8, lines[i], "}")) i += 1;
         const sp_id = dbgOf(lines[start]) orelse continue;
+        // a block split would leave a successor's phi naming the wrong block
+        const phis = for (lines[start..i]) |l| {
+            if (std.mem.find(u8, l, " = phi ") != null) break true;
+        } else false;
         const unit = lines_patch.matching(units, subprograms.get(sp_id) orelse continue) orelse continue;
         // the lines with a location in it
         var located: std.ArrayList(usize) = .empty;
@@ -186,19 +193,42 @@ pub fn patch(a: Allocator, ir: []const u8, units: []const Unit) ![]const u8 {
             } else true;
             if (!same) continue;
             for (stmts.items, group.items) |st, s| {
-                // the first CASE's condition is its SELECT CASE's: the
-                // backend folds the selector's load into the compare
-                const at = st.select orelse Stmt{ .line = st.line, .col = st.col };
-                const id = next_id;
-                next_id += 1;
-                try added.print(a, "!{d} = !DILocation(line: {d}, column: {d}, scope: !{d})\n", .{ id, at.line, at.col, sp_id });
+                const id = try newLocation(a, &added, &next_id, .{ .line = st.line, .col = st.col }, sp_id);
                 for (s.first..s.last + 1) |k| if (isInstruction(lines[k]) and dbgOf(lines[k]) != null) {
                     assigned[k] = id;
                 };
+                if (phis) continue;
+                const old = dbgOf(lines[s.key]).?;
+                if (st.select) |sel| {
+                    // the SELECT CASE has no code of its own (the backend
+                    // folds the selector's load into the first CASE's
+                    // compare): a block of one jump, which it keeps
+                    const sel_id = try newLocation(a, &added, &next_id, sel, sp_id);
+                    const split = if (previousInstruction(lines, s.first) != null) try jumpBlock(a, &blocks, old) else "";
+                    before[s.first] = try a.print("{s}{s}", .{ split, try jumpBlock(a, &blocks, sel_id) });
+                } else if (s.kind == .cycle or s.kind == .exit or s.kind == .@"return") {
+                    // a jump to the next block left would be dropped (a
+                    // RETURN that ends a procedure): one of its own
+                    if (previousInstruction(lines, s.key) != null) before[s.key] = try jumpBlock(a, &blocks, old);
+                }
             }
         }
     }
-    return ir_text.rewrite(a, lines, assigned, added.items);
+    return ir_text.rewrite(a, lines, assigned, before, added.items);
+}
+
+fn newLocation(a: Allocator, added: *std.ArrayList(u8), next_id: *u64, at: Stmt, scope: u64) !u64 {
+    const id = next_id.*;
+    next_id.* += 1;
+    try added.print(a, "!{d} = !DILocation(line: {d}, column: {d}, scope: !{d})\n", .{ id, at.line, at.col, scope });
+    return id;
+}
+
+/// A jump at location `loc` to a block that begins after it: at -O0 the
+/// backend drops a jump to the next block but for a block's only instruction
+fn jumpBlock(a: Allocator, blocks: *usize, loc: u64) ![]const u8 {
+    blocks.* += 1;
+    return a.print("  br label %zfls.line{d}, !dbg !{d}\nzfls.line{d}:\n", .{ blocks.*, loc, blocks.* });
 }
 
 /// The statements' patterns of a function's `body` (its lines after the
@@ -536,11 +566,10 @@ test "LFortran's READ, IF, ELSE IF, CYCLE, EXIT, DO WHILE, SELECT CASE and RETUR
     ;
     const parsed = try lines_patch.parse(a, testing.io, "/w/k.f90", source);
     const out = try patch(a, ir, try ofParsed(a, parsed.file, parsed.ast));
-    const lines = try ir_text.splitLines(a, out);
-    var locs: std.AutoHashMapUnmanaged(u64, usize) = .empty;
-    for (lines) |l| if (metadataId(l)) |id| if (std.mem.find(u8, l, "!DILocation(") != null) try locs.put(a, id, number(field(l, "line: ", ',')).?);
+    try testing.expect(std.mem.find(u8, out, "loop.end:                                         ; preds = %loop.head\n  br label %zfls.line1, !dbg !") != null);
+    try testing.expect(std.mem.find(u8, out, "zfls.line2") == null);
     // each instruction's line, by a piece of it
-    const want = [_]struct { []const u8, usize }{
+    try expectLines(a, out, &.{
         .{ "store i32 0, ptr %m", 5 },
         .{ "@_lfortran_read_int32", 6 },
         .{ "@_lfortran_empty_read", 6 },
@@ -553,12 +582,57 @@ test "LFortran's READ, IF, ELSE IF, CYCLE, EXIT, DO WHILE, SELECT CASE and RETUR
         .{ "br label %do_loop.end, !dbg", 14 },
         .{ "%21 = icmp", 15 },
         .{ "%23 = icmp", 17 },
-        .{ "%26 = load", 20 },
-        .{ "%27 = icmp", 20 },
+        .{ "br label %zfls.line1, !dbg", 20 },
+        .{ "%26 = load", 21 },
+        .{ "%27 = icmp", 21 },
         .{ "%1 = icmp", 30 },
         .{ "br label %return, !dbg", 30 },
         .{ "store i32 %3, ptr %x", 31 },
-    };
+    });
+}
+
+test "LFortran's RETURN that ends a procedure gets a jump of its own (#1002)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = "program r\n  implicit none\n  integer :: m\n  m = 1\n  call bump(m)\n  print *, m\ncontains\n  subroutine bump(x)\n    integer, intent(inout) :: x\n    x = x + 1\n    return\n  end subroutine\nend program\n";
+    // as LFortran 0.69.0 writes it (`-g --show-llvm`), shortened
+    const ir =
+        \\define internal void @r.bump(ptr %x) !dbg !12 {
+        \\.entry:
+        \\  %0 = load i32, ptr %x, align 1, !dbg !15
+        \\  %1 = add i32 %0, 1, !dbg !15
+        \\  store i32 %1, ptr %x, align 1, !dbg !15
+        \\  br label %return, !dbg !15
+        \\
+        \\unreachable_after_return:                         ; No predecessors!
+        \\  br label %return, !dbg !16
+        \\
+        \\return:                                           ; preds = %unreachable_after_return, %.entry
+        \\  br label %FINALIZE_SYMTABLE_bump, !dbg !16
+        \\
+        \\FINALIZE_SYMTABLE_bump:                           ; preds = %return
+        \\  ret void, !dbg !16
+        \\}
+        \\
+        \\!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1)
+        \\!1 = !DIFile(filename: "r.f90", directory: ".")
+        \\!12 = distinct !DISubprogram(name: "bump", scope: !1, file: !1, line: 8, unit: !0)
+        \\!15 = !DILocation(line: 10, column: 5, scope: !12)
+        \\!16 = !DILocation(line: 8, column: 3, scope: !12)
+        \\
+    ;
+    const parsed = try lines_patch.parse(a, testing.io, "/w/r.f90", source);
+    const out = try patch(a, ir, try ofParsed(a, parsed.file, parsed.ast));
+    try testing.expect(std.mem.find(u8, out, "  store i32 %1, ptr %x, align 1, !dbg !15\n  br label %zfls.line1, !dbg !15\nzfls.line1:\n  br label %return, !dbg !17\n") != null);
+    try expectLines(a, out, &.{.{ "br label %return, !dbg !17", 11 }});
+}
+
+/// Each instruction of `out` that has a piece of `want` is at its line
+fn expectLines(a: Allocator, out: []const u8, want: []const struct { []const u8, usize }) !void {
+    const lines = try ir_text.splitLines(a, out);
+    var locs: std.AutoHashMapUnmanaged(u64, usize) = .empty;
+    for (lines) |l| if (metadataId(l)) |id| if (std.mem.find(u8, l, "!DILocation(") != null) try locs.put(a, id, number(field(l, "line: ", ',')).?);
     for (want) |w| {
         const l = for (lines) |l| {
             if (std.mem.find(u8, l, w[0]) != null) break l;
