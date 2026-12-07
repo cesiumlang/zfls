@@ -54,6 +54,17 @@ pub fn refusal(a: Allocator, io: Io, environ: *const std.process.Environ.Map, ex
     return try a.print("zfls dap: lldb-dap ({s}) did not run ({s}{s}{s}); LLVM's lldb-dap on Windows needs a python3.dll on the PATH (Python 3's)", .{ exe, status, if (said.len > 0) ": " else "", said[0..@min(said.len, 400)] });
 }
 
+/// The variable that picks lldb-server (1) or lldb's own Windows plugin (0)
+pub const server_variable = "LLDB_USE_LLDB_SERVER";
+
+/// Sets lldb-dap's environment to debug in lldb's own process, unless the
+/// user chose: LLVM 23's lldb-server on Windows loses a stop now and then
+/// after a single step (a breakpoint stepped over, a `next`), and the
+/// program runs to its end (#947)
+pub fn inProcess(env: *std.process.Environ.Map) Allocator.Error!void {
+    if (!env.contains(server_variable)) try env.put(server_variable, "0");
+}
+
 /// Whether a stop at the runtime's function `hit` on `thread` is lldb's
 /// second report of the previous stop: the same function on the same thread
 pub fn repeatsStop(hit: ?[]const u8, thread: ?i64, last: ?[]const u8, last_thread: ?i64) bool {
@@ -68,6 +79,16 @@ test "the LLVM version of lldb-dap --version" {
     try std.testing.expectEqual(std.math.Order.lt, parseVersion("  LLVM version 21.1.6\n").?.order(oldest));
     try std.testing.expectEqual(std.math.Order.gt, parseVersion("LLVM version 24.1.0git\n").?.order(oldest));
     try std.testing.expectEqual(@as(?std.SemanticVersion, null), parseVersion("lldb-dap 1.0"));
+}
+
+test "lldb-dap debugs in its own process, unless the user chose" {
+    var env: std.process.Environ.Map = .init(std.testing.allocator);
+    defer env.deinit();
+    try inProcess(&env);
+    try std.testing.expectEqualStrings("0", env.get(server_variable).?);
+    try env.put(server_variable, "1");
+    try inProcess(&env);
+    try std.testing.expectEqualStrings("1", env.get(server_variable).?);
 }
 
 test "a stop repeats the previous one: the same function on the same thread" {

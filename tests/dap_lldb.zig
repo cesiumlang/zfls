@@ -369,8 +369,9 @@ fn attach(io: Io, gpa: Allocator, setup: Setup) !void {
     var stack = items(try c.request("stackTrace", .{ .threadId = int(stopped, "threadId") orelse thread }), "stackFrames");
     var ours = programFrame(stack);
     // on Windows the thread that stops is the debugger's, made for the
-    // pause: the program's frame is in one of the others
-    if (ours == .null and builtin.target.os.tag == .windows) for (threads) |t| {
+    // pause: the program's frame is in one of the others, listed again (a
+    // thread of the list before the pause can have ended)
+    if (ours == .null and builtin.target.os.tag == .windows) for (items(try c.request("threads", .{}), "threads")) |t| {
         const other = items(try c.request("stackTrace", .{ .threadId = int(t, "id").? }), "stackFrames");
         ours = programFrame(other);
         if (ours != .null) {
