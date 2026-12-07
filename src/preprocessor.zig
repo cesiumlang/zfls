@@ -412,7 +412,7 @@ fn preprocessInner(
             if (std.mem.eql(u8, directive, "define") and !defs_tmp.contains(def_name)) {
                 var def_value: []const u8 = undefined;
                 const rest = line[m.end(0)..];
-                if (std.mem.findScalar(u8, rest, ' ')) |eq_ind| {
+                if (std.mem.findAny(u8, rest, " \t")) |eq_ind| {
                     const rs = str.rstrip(line);
                     if (rs.len > 0 and rs[rs.len - 1] == '\\') {
                         def_value = str.strip(line[m.end(0) + eq_ind .. @max(line.len -| 1, m.end(0) + eq_ind)]);
@@ -705,4 +705,16 @@ test "comments in directives, #if( and continued conditions (#961)" {
     try testing.expectEqualStrings("integer :: a(10)", out.lines[3]);
     try testing.expectEqual(@as(usize, 0), out.skips.len);
     try testing.expectEqualStrings("", out.lines[9]);
+}
+
+test "a tab is a blank in #define and #include, as for the compilers (FL #341)" {
+    patterns.init();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lines = [_][]const u8{ "#define\tA 5", "#\tdefine B 6", "#define C\t7", "integer :: x(A, B, C)" };
+    const out = try preprocessFile(a, undefined, &lines, null, null, &.{}, .any, null);
+    try testing.expectEqualStrings("integer :: x(5, 6, 7)", out.lines[3]);
+    try testing.expectEqualStrings("\"inc.h\"", R().PP_INCLUDE.match("#include\t\"inc.h\"").?.group(1).?);
+    try testing.expectEqualStrings("inc.h", R().INCLUDE_DIRECTIVE.match("#\tinclude\t<inc.h>").?.group(1).?);
 }

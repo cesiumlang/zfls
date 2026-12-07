@@ -107,7 +107,7 @@ const defs = [_]Def{
     .{ "SQ_STRING", "\\'[^\\']*\\'", true },
     .{ "DQ_STRING", "\\\"[^\\\"]*\\\"", true },
     // a preprocessor `#include "file"` or `#include <file>`, and its file name
-    .{ "INCLUDE_DIRECTIVE", "[ ]*#[ ]*include[ ]*[\"<]([^\">]+)[\">]", true },
+    .{ "INCLUDE_DIRECTIVE", "[ \t]*#[ \t]*include[ \t]*[\"<]([^\">]+)[\">]", true },
     // the PARAMETER statement: `PARAMETER (name = value, ...)`
     .{ "PARAMETER_STMT", "[ ]*PARAMETER[ ]*\\((.*)\\)[ ]*$", true },
     .{ "NON_DEF", "[ ]*(CALL[ ]+[a-z_]|[a-z_][\\w%]*[ ]*=)", true },
@@ -115,12 +115,12 @@ const defs = [_]Def{
     .{ "FIXED_DOC", "(?:[!cd\\*]|[ ]{1,4}!|[ ]{6,}!)([<>!])", true },
     .{ "FREE_COMMENT", "([ ]*!)", false },
     .{ "FREE_DOC", "[ ]*!([<>!])", false },
-    .{ "DEFINED", "defined[ ]*\\(?[ ]*([a-z_]\\w*)[ ]*\\)?", true },
+    .{ "DEFINED", "defined[ \t]*\\(?[ \t]*([a-z_]\\w*)[ \t]*\\)?", true },
     // `#if(` and `#if!` too (#961)
-    .{ "PP_REGEX", "[ ]*#[ ]*(ifdef|ifndef|if\\b|elif\\b|else|endif)", true },
-    .{ "PP_DEF", "[ ]*#[ ]*(define|undef|undefined)[ ]*(\\w+)(\\([ ]*([ \\w,]*?)[ ]*\\))?", true },
-    .{ "PP_DEF_TEST", "(![ ]*)?defined[ ]*\\([ ]*(\\w*)[ ]*\\)$", true },
-    .{ "PP_INCLUDE", "[ ]*#[ ]*include[ ]*([\\\"<>\\w\\./\\\\-]*)", true },
+    .{ "PP_REGEX", "[ \t]*#[ \t]*(ifdef|ifndef|if\\b|elif\\b|else|endif)", true },
+    .{ "PP_DEF", "[ \t]*#[ \t]*(define|undef|undefined)[ \t]*(\\w+)(\\([ \t]*([ \t\\w,]*?)[ \t]*\\))?", true },
+    .{ "PP_DEF_TEST", "(![ \t]*)?defined[ \t]*\\([ \t]*(\\w*)[ \t]*\\)$", true },
+    .{ "PP_INCLUDE", "[ \t]*#[ \t]*include[ \t]*([\\\"<>\\w\\./\\\\-]*)", true },
     .{ "CALL", "[ ]*CALL[ ]+[\\w%]*$", true },
     .{ "INT_STMNT", "^[ ]*[a-z]*$", true },
     .{ "TYPE_STMNT", "[ ]*(TYPE|CLASS)[ ]*(IS)?[ ]*$", true },
