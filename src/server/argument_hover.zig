@@ -116,16 +116,25 @@ fn keywordAt(file: *const FortranFile, line: usize, text: []const u8, col: usize
     return .{ s, e };
 }
 
-/// The dummy argument (or the component, in a structure constructor) that
-/// the keyword at byte `col` of 0-based `line` names, `x` of
-/// `call f(x=1.0)` (#952); null elsewhere and for calls zfls does not
-/// resolve
-pub fn keywordDummy(self: *Server, a: Allocator, file: *FortranFile, line: usize, col: usize) !?*Obj {
+pub const Keyword = union(enum) {
+    /// the dummy argument, or the component of a structure constructor
+    dummy: *Obj,
+    /// a keyword of a call that has no dummy of its name: an intrinsic's,
+    /// a statement's (`inquire(size=n)`), or one zfls does not match
+    other,
+};
+
+/// What the keyword at byte `col` of 0-based `line` names, `x` of
+/// `call f(x=1.0)` (#952), `size` of `inquire(file=f, size=size)` (FL
+/// #578); null elsewhere and for calls zfls does not resolve
+pub fn keywordDummy(self: *Server, a: Allocator, file: *FortranFile, line: usize, col: usize) !?Keyword {
     const ast = file.ast orelse return null;
     const text = file.getLine(line, false) orelse return null;
     if (helpers.isComment(file.fixed, text)) return null;
     const kw = keywordAt(file, line, text, col) orelse return null;
     const call = (try signature.callAt(self, a, file, ast, line, kw[0])) orelse return null;
+    // `i` of an implied DO in the arguments, `(a(i), i=1,n)`, is a variable
+    if (!call.direct) return null;
     const name = text[kw[0]..kw[1]];
     const args = try std.mem.concat(a, []const u8, &.{ call.args[0..call.args.len -| 1], &.{try a.print("{s}=", .{name})}, try argumentsAfter(a, text, kw[1]) });
     // a generic: the specific the arguments fit, else the first with the keyword
@@ -134,8 +143,8 @@ pub fn keywordDummy(self: *Server, a: Allocator, file: *FortranFile, line: usize
     if (call.obj.kind == .interface) {
         if (try chosen(self, a, call.obj, args)) |p| one[0] = p else procs = call.obj.memList();
     }
-    for (procs) |p| if (dummyNamed(p, name)) |d| return d;
-    return null;
+    for (procs) |p| if (dummyNamed(p, name)) |d| return .{ .dummy = d };
+    return .other;
 }
 
 /// The dummy argument `name` of procedure `p`, through a type-bound

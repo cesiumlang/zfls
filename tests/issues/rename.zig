@@ -353,3 +353,35 @@ test "renaming an override from its call renames the bindings it overrides (#953
     try std.testing.expect(hasEdit(edits, 8, 17));
     try std.testing.expect(hasEdit(edits, 19, 11));
 }
+
+test "#578 renaming a variable that is the value of a keyword of its name renames the value only" {
+    const w = try h.Workspace.init(&.{.{
+        .name = "t.f90",
+        .text =
+        \\program p
+        \\  implicit none
+        \\  integer :: size, stat, dim, i
+        \\  real, allocatable :: a(:)
+        \\  inquire(file='x', size=size)
+        \\  allocate(a(3), stat=stat)
+        \\  print *, sum(a, dim=dim)
+        \\  print *, (a(i), i=1, 3)
+        \\end program p
+        \\
+        ,
+    }}, .{});
+    defer w.deinit();
+    try h.check(578, .fixed, blk: {
+        // the keyword of a statement and of an intrinsic stays; its value is renamed
+        for ([_][2][]const u8{ .{ "size", "size=size" }, .{ "stat", "stat=stat" }, .{ "dim", "dim=dim" } }) |c| {
+            const edits = try w.rename("t.f90", w.pos("t.f90", c[0], 0, 0), "k");
+            const value = w.pos("t.f90", c[1], 0, c[0].len + 1);
+            if (edits.len != 2) break :blk h.unmet("{s}: {d} edits, not the declaration and the value", .{ c[0], edits.len });
+            if (!hasEdit(edits, value.line, value.col)) break :blk h.unmet("{s}: the value is not renamed", .{c[0]});
+        }
+        // an implied DO's variable is no keyword
+        const edits = try w.rename("t.f90", w.pos("t.f90", "i=1", 0, 0), "j");
+        if (edits.len != 3) break :blk h.unmet("i: {d} edits, not 3", .{edits.len});
+        break :blk {};
+    });
+}
