@@ -23,6 +23,7 @@ The status of fortls is for its commit `0392beb`. "Same" means both servers give
 
 | Issue | Behavior | Test file | zfls | fortls |
 | --- | --- | --- | --- | --- |
+| [#297](https://github.com/fortran-lang/fortls/issues/297) | blanks around `#` in directives (`  #    define`), and function-like macros naming type-bound procedures (the fixture of fortls#350) | macros | fixed | fails (fortls#350, closed unmerged) |
 | [#578](https://github.com/fortran-lang/fortls/issues/578) | rename a variable that is also the value of a keyword of its name (`size=size` of INQUIRE, `stat=stat`, `dim=dim` of an intrinsic) | rename | fixed (patched) | fails (per the issue) |
 | [#568](https://github.com/fortran-lang/fortls/issues/568) | plain `USE` after a `USE ONLY` through a re-exporting module | diagnostics | fixed (patched) | fails, same cause |
 | [#536](https://github.com/fortran-lang/fortls/issues/536) | config file drops `--pp_defs` | workspace | fixed (patched) | fails, same cause |
