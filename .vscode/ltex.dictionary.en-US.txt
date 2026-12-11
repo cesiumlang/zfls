@@ -564,3 +564,8 @@ zig
 Zig
 Zigify
 zthree
+
+worktree
+cesiumlang
+notarytool
+pixi
