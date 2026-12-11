@@ -83,10 +83,12 @@ pub fn label(l: []const u8) ?[]const u8 {
 }
 
 /// `lines` with the `!dbg` of the instructions that `assigned` gives a
-/// location replaced by it, then the metadata `added`
-pub fn rewrite(a: Allocator, lines: []const []const u8, assigned: []const ?u64, added: []const u8) ![]const u8 {
+/// location replaced by it, each after its text of `before` (none if null),
+/// then the metadata `added`
+pub fn rewrite(a: Allocator, lines: []const []const u8, assigned: []const ?u64, before: ?[]const []const u8, added: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
-    for (lines, assigned) |l, n| {
+    for (lines, assigned, 0..) |l, n, k| {
+        if (before) |b| try out.appendSlice(a, b[k]);
         if (n) |id| {
             const at = std.mem.findLast(u8, l, ", !dbg !").? + ", !dbg !".len;
             var e = at;

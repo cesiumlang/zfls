@@ -259,7 +259,7 @@ pub fn patch(a: Allocator, ir: []const u8, procs: []const Proc) ![]const u8 {
             }
         }
     }
-    return ir_text.rewrite(a, lines, assigned, added.items);
+    return ir_text.rewrite(a, lines, assigned, null, added.items);
 }
 
 /// The first instruction of the statement of the call at `j`: the
