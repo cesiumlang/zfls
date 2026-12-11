@@ -88,8 +88,8 @@ env:
   FINDENT_VERSION: 4.3.6
   FPRETTIFY_VERSION: 0.3.7
   CLANGD_VERSION: "18"
-  # The conda packages' builder (conda, conda-channel), pinned by version
-  # and by each asset's checksum
+  # The conda packages' builder (conda; prefix-dev.yml pins the same),
+  # pinned by version and by each asset's checksum
   RATTLER_BUILD_VERSION: v0.76.1
 
 defaults:
@@ -1597,8 +1597,8 @@ jobs:
           done
           rattler-build build --recipe "$RUNNER_TEMP/recipe" -c conda-forge --output-dir "$RUNNER_TEMP/conda-out" --target-platform "$PLATFORM" --test native
 
-      # for the conda channel (conda-channel), also when a release reuses
-      # this run's archives
+      # for the release (prefix-dev.yml publishes them from it), also when
+      # a release reuses this run's archives
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conda-${{ matrix.platform }}
@@ -1790,6 +1790,27 @@ jobs:
           done
           cp "$RUNNER_TEMP/conda-recipe/recipe.yaml" "dist/zfls-v$VERSION-conda-recipe.yaml"
 
+      # The conda packages the conda jobs built and tested (this run's, or
+      # those of the pull request run it reuses), as zfls-vX.Y.Z-conda-
+      # <subdir>.conda: prefix-dev.yml publishes them with their own names
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: conda-*
+          path: ${{ runner.temp }}/conda
+          run-id: ${{ needs.reuse.outputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Add the conda packages
+        run: |
+          for subdir in linux-64 linux-aarch64 win-64 osx-64 osx-arm64; do
+            set -- "$RUNNER_TEMP/conda/conda-$subdir/$subdir"/*.conda
+            if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+              echo "::error::not one conda package for $subdir at version $VERSION"
+              exit 1
+            fi
+            cp "$1" "dist/zfls-v$VERSION-conda-$subdir.conda"
+          done
+
       - name: Tag the tested commit
         run: |
           git config user.name "github-actions[bot]"
@@ -1927,56 +1948,24 @@ jobs:
             gh workflow run "$wf" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f version="$VERSION"
           done
 
-  # Publishes the release's conda packages, the ones the conda jobs built
-  # and tested (this run's, or those of the pull request run it reuses), to
-  # the channel of the repository variable CONDA_CHANNEL (a prefix.dev
-  # channel's URL); skipped while it is unset. prefix.dev trusts this
-  # workflow by trusted publishing (the channel's settings name the
-  # repository and ci.yml), so no key is kept here. Until conda-forge has
-  # zfls (#945).
-  conda-channel:
-    name: Publish v${{ needs.version.outputs.version }} to the conda channel
-    needs: [version, reuse, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' && vars.CONDA_CHANNEL != '' }}
+  # prefix-dev.yml publishes the release's conda packages to the prefix.dev
+  # channel of the repository variable PREFIX_DEV_CHANNEL (the workflow
+  # prefix.dev trusts by name); skipped while it is unset. Until
+  # conda-forge has zfls (#945).
+  publish-prefix-dev:
+    name: Publish v${{ needs.version.outputs.version }} to prefix.dev
+    needs: [version, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.PREFIX_DEV_CHANNEL != '' }}
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
-      # the artifacts of the pull request run a release reuses
-      actions: read
-      # trusted publishing
-      id-token: write
+      actions: write
     env:
-      CONDA_CHANNEL: ${{ vars.CONDA_CHANNEL }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.version.outputs.sha }}
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: conda-*
-          merge-multiple: true
-          path: conda
-          run-id: ${{ needs.reuse.outputs.run_id || github.run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Install rattler-build
-        run: |
-          dir="$RUNNER_TEMP/rattler-build"
-          mkdir -p "$dir"
-          sh .github/workflows/download_pinned.sh "https://github.com/prefix-dev/rattler-build/releases/download/$RATTLER_BUILD_VERSION/rattler-build-x86_64-unknown-linux-musl" \
-            38359a75f4a880442432923d6e984d349bb4134d330edd712eb1cfb2fa80581a "$dir/rattler-build"
-          echo "$dir" >> "$GITHUB_PATH"
-
-      - name: Publish the packages
-        run: |
-          find conda -name '*.conda' | sort
-          n=$(find conda -name '*.conda' | wc -l)
-          if [ "$n" -ne 5 ]; then
-            echo "::error::$n conda packages, not one for each of the 5 platforms"
-            exit 1
-          fi
-          find conda -name '*.conda' -print0 | xargs -0 rattler-build publish --to "$CONDA_CHANNEL"
+      - name: Start publishing to prefix.dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run prefix-dev.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f version="$VERSION"
 
   # Proposes the release's conda-forge recipe (zfls-vX.Y.Z-conda-recipe.yaml)
   # to conda-forge's zfls feedstock, as a pull request from FORK.
