@@ -17,7 +17,7 @@ Each page is also served as Markdown, at the paths below.
 
 Getting started:
 
-- [Installing](installing.md): release archives, installation scripts, the macOS package, verifying a download
+- [Installing](installing.md): release archives, installation scripts, the macOS package, the conda package, verifying a download
 - [Editors](editors.md): Neovim, Helix, Emacs, Sublime Text, Kate, Zed
 - [Configuration](configuration.md): `.zflsrc`, the user's file, settings over LSP, precedence
 

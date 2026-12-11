@@ -7,7 +7,7 @@ zfls parses the code itself, so it works on any Fortran source, whatever compile
 ## Getting it
 
 - In VS Code, install the extension `cesiumlang.zfls` from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=cesiumlang.zfls) or [Open VSX](https://open-vsx.org/extension/cesiumlang/zfls). It includes zfls.
-- For another editor, get the `zfls` program from a [release](https://github.com/cesiumlang/zfls/releases) or with the installation scripts ([Installing](installing.md)), and tell the editor to start it ([Editors](editors.md)).
+- For another editor, get the `zfls` program from a [release](https://github.com/cesiumlang/zfls/releases), with the installation scripts, or with pixi or conda ([Installing](installing.md)), and tell the editor to start it ([Editors](editors.md)).
 
 zfls needs no configuration to start. A project's options go in a `.zflsrc` at its root ([Configuration](configuration.md)).
 
@@ -15,7 +15,7 @@ zfls needs no configuration to start. A project's options go in a `.zflsrc` at i
 
 | Page | What it covers |
 | --- | --- |
-| [Installing](installing.md) | The release archives, the installation scripts, the macOS package, and checking a download. |
+| [Installing](installing.md) | The release archives, the installation scripts, the macOS package, the conda package, and checking a download. |
 | [Editors](editors.md) | Starting zfls from Neovim, Helix, Emacs, Sublime Text, Kate and Zed. |
 | [Configuration](configuration.md) | The configuration files, the user's defaults, settings sent by the editor, and which wins. |
 | [Features](features.md) | Everything zfls does, in one list. |
