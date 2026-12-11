@@ -175,15 +175,17 @@ fn hasDefault(c: *const Obj) bool {
 }
 
 /// The call whose argument list holds byte column `col` of 0-based line
-/// `line`: what it calls, and its arguments up to that column (the last
-/// is the one being written)
-pub fn callAt(self: *Server, a: Allocator, file: *FortranFile, ast: *Ast, sig_line: usize, sig_char: usize) !?struct { obj: *Obj, args: []const []const u8 } {
+/// `line`: what it calls, its arguments up to that column (the last is the
+/// one being written), and whether the column is in that list itself, not
+/// in an implied DO or a parenthesis within it
+pub fn callAt(self: *Server, a: Allocator, file: *FortranFile, ast: *Ast, sig_line: usize, sig_char: usize) !?struct { obj: *Obj, args: []const []const u8, direct: bool } {
     const cl = try file.getCodeLine(a, sig_line, false, true, false, true);
     const curr_line = cl.curr orelse return null;
     const line_prefix = (try helpers.getLinePrefix(a, cl.pre, curr_line, sig_char, true)) orelse return null;
     if (R().SCOPE_DEF.match(curr_line) != null or R().END.match(curr_line) != null) return null;
     // get_sub_name
     const open = (try argListOpen(a, line_prefix)) orelse return null;
+    const innermost = (try helpers.getParenLevel(a, line_prefix)).sections[0].start;
     const arg_string = line_prefix[open + 1 ..];
     const pl2 = try helpers.getParenLevel(a, line_prefix[0..open]);
     var sub_name_raw = str.strip(pl2.str);
@@ -223,7 +225,7 @@ pub fn callAt(self: *Server, a: Allocator, file: *FortranFile, ast: *Ast, sig_li
     if (var_obj) |v| if (try objects.declaredProcedure(self.env(a), ast, self.workspace.values(), v, true)) |p| {
         var_obj = p;
     };
-    return .{ .obj = var_obj orelse return null, .args = arg_strings };
+    return .{ .obj = var_obj orelse return null, .args = arg_strings, .direct = innermost == open + 1 };
 }
 
 /// The index in `line` of the bracket that opens the argument list the
