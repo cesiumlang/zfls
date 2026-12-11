@@ -318,7 +318,7 @@ pub fn implicitRules(id: Id, own: []const []const u8) []const []const u8 {
 pub fn modOutput(a: Allocator, id: Id, dir: []const u8, o: Options) ![]const []const u8 {
     return switch (id) {
         .gfortran => dupeArgs(a, &.{try a.print("-J{s}", .{dir})}),
-        .ifx, .ifort => if (o.windows) dupeArgs(a, &.{try a.print("/module:{s}", .{dir})}) else dupeArgs(a, &.{ "-module", dir }),
+        .ifx, .ifort => if (o.windows) dupeArgs(a, &.{try a.print("/module:{s}", .{try backslashes(a, dir)})}) else dupeArgs(a, &.{ "-module", dir }),
         // -mdir only writes there; -I also reads from there
         .nagfor => dupeArgs(a, &.{ "-mdir", dir, "-I", dir }),
         .lfortran => dupeArgs(a, &.{ "-J", dir, "-I", dir }),
@@ -330,9 +330,18 @@ pub fn modOutput(a: Allocator, id: Id, dir: []const u8, o: Options) ![]const []c
 pub fn include(a: Allocator, id: Id, dir: []const u8, o: Options) ![]const []const u8 {
     return switch (id) {
         .nagfor => dupeArgs(a, &.{ "-I", dir }),
-        .ifx, .ifort => dupeArgs(a, &.{try a.print("{s}{s}", .{ if (o.windows) "/I" else "-I", dir })}),
+        .ifx, .ifort => dupeArgs(a, &.{if (o.windows) try a.print("/I{s}", .{try backslashes(a, dir)}) else try a.print("-I{s}", .{dir})}),
         else => dupeArgs(a, &.{try a.print("-I{s}", .{dir})}),
     };
+}
+
+/// `path` with Windows's separator only: ifort may not find a directory
+/// given with `/` in it (`C:\proj/include`, a setting joined to the root;
+/// vscode-fortran-support#1015)
+fn backslashes(a: Allocator, path: []const u8) ![]const u8 {
+    const out = try a.dupe(u8, path);
+    std.mem.replaceScalar(u8, out, '/', '\\');
+    return out;
 }
 
 /// A preprocessor definition, `-DNAME=VALUE` (or `-DNAME`)
@@ -801,4 +810,16 @@ test "on Windows every compiler runs in zfls's directory, with its directories a
     if (@import("builtin").target.os.tag != .windows) return error.SkipZigTest;
     try expectAbsoluteDirs(.gfortran, true, &.{ "-Iinc", "-J", "mods", "-Jm2", "-isystem", "sys", "-Wall" }, &.{ "-IC:\\src\\inc", "-J", "C:\\src\\mods", "-JC:\\src\\m2", "-isystem", "C:\\src\\sys", "-Wall" });
     try expectAbsoluteDirs(.flang, true, &.{ "-module-dir", "mods", "-I", "C:\\abs" }, &.{ "-module-dir", "C:\\src\\mods", "-I", "C:\\abs" });
+}
+
+test "Intel's include and module directories on Windows: backslashes only (vscode-fortran-support#1015)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const o: Options = .{ .windows = true, .mod_dir = "" };
+    try std.testing.expectEqualStrings("/IC:\\proj\\src\\include", (try include(a, .ifort, "C:\\proj/src/include", o))[0]);
+    try std.testing.expectEqualStrings("/module:C:\\proj\\build\\mod", (try modOutput(a, .ifx, "C:\\proj/build/mod", o))[0]);
+    // elsewhere, and for the other compilers, as given
+    try std.testing.expectEqualStrings("-I/proj/include", (try include(a, .ifort, "/proj/include", .{ .windows = false, .mod_dir = "" }))[0]);
+    try std.testing.expectEqualStrings("-IC:\\proj/include", (try include(a, .gfortran, "C:\\proj/include", o))[0]);
 }

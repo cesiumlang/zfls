@@ -206,6 +206,61 @@ pub fn walkThrough(io: Io, gpa: Allocator, s: Session) !void {
     try check(int(exited, "exitCode") == 1, "the program exited with 1 ({?d})", .{int(exited, "exitCode")});
 }
 
+/// tests/dap/control.f90 built in the `setup` of tests/dap_gdb.zig or
+/// tests/dap_lldb.zig, LFortran's, and its `controlLines`
+pub fn control(io: Io, gpa: Allocator, setup: anytype) !void {
+    if (setup.compiler != .lfortran) return std.debug.print("skipped: LFortran's\n", .{});
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const argv: []const []const u8 = if (@hasField(@TypeOf(setup), "gdb")) &.{ setup.zfls, "dap", "--gdb", setup.gdb } else &.{ setup.zfls, "dap", "--lldb", setup.lldb };
+    const text = try Io.Dir.cwd().readFileAlloc(io, "tests/dap/control.f90", a, .limited(1 << 16));
+    const src = try std.Io.Dir.path.join(a, &.{ setup.dir, "control.f90" });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = src, .data = text });
+    const exe = try std.Io.Dir.path.join(a, &.{ setup.dir, if (builtin.target.os.tag == .windows) "control.exe" else "control" });
+    try build(io, a, setup.zfls, setup.fc, setup.build_env.?, setup.dir, src, exe);
+    try controlLines(io, gpa, argv, exe, src, text, setup.dir);
+}
+
+/// tests/dap/control.f90 (`text`, at `src`), built: a breakpoint on each
+/// line marked `stop`, a statement LFortran gives no line of its own (zfls's
+/// build does, #1002), is verified, and the program stops at each
+pub fn controlLines(io: Io, gpa: Allocator, argv: []const []const u8, program: []const u8, src: []const u8, text: []const u8, dir: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Line = struct { line: i64 };
+    var marked: std.ArrayList(Line) = .empty;
+    var it = std.mem.splitScalar(u8, text, '\n');
+    var n: i64 = 0;
+    while (it.next()) |l| {
+        n += 1;
+        if (std.mem.endsWith(u8, std.mem.trimEnd(u8, l, " \r"), "! stop")) try marked.append(a, .{ .line = n });
+    }
+    const c = try Client.start(io, gpa, argv);
+    defer c.deinit();
+    defer c.end(true);
+    _ = try c.request("initialize", .{ .adapterID = "fortran", .linesStartAt1 = true, .pathFormat = "path" });
+    const launched = try c.send("launch", .{ .program = program, .cwd = dir });
+    _ = try c.event("initialized");
+    const bps = items(try c.request("setBreakpoints", .{ .source = .{ .path = src }, .breakpoints = marked.items }), "breakpoints");
+    try check(bps.len == marked.items.len, "{d} breakpoints", .{marked.items.len});
+    for (bps, marked.items) |b, m| try check((get(b, "verified") orelse Value{ .bool = false }).bool and int(b, "line") == m.line, "a breakpoint verified at line {d} ({?d})", .{ m.line, int(b, "line") });
+    _ = try c.request("configurationDone", .{});
+    _ = try Client.bodyOf(try c.response(launched, "launch"), "launch");
+    var stopped: std.AutoHashMapUnmanaged(i64, void) = .empty;
+    var stops: usize = 0;
+    while (stops < 50) : (stops += 1) {
+        const e = try c.eventOf(&.{ "stopped", "exited" });
+        if (eql(str(e, "event"), "exited")) break;
+        const thread = int(get(e, "body").?, "threadId").?;
+        const stack = items(try c.request("stackTrace", .{ .threadId = thread, .levels = 1 }), "stackFrames");
+        if (stack.len > 0) if (int(stack[0], "line")) |l| try stopped.put(a, l, {});
+        _ = try c.request("continue", .{ .threadId = thread });
+    }
+    for (marked.items) |m| try check(stopped.contains(m.line), "stopped at line {d}", .{m.line});
+}
+
 /// tests/dap/stops.f90, built: the filter of Fortran runtime errors stops
 /// at its ERROR STOP 3, which the stop calls so, and not at its STOP 0
 /// (`stops plain`)

@@ -37,6 +37,7 @@ const messages = @import("compile_messages.zig");
 pub const rangeAt = messages.rangeAt;
 const toDiagnostics = messages.toDiagnostics;
 const include_site = @import("include_site.zig");
+const fypp_resync = @import("fypp_resync.zig");
 
 const Obj = objects.Obj;
 const FortranFile = parser.FortranFile;
@@ -596,7 +597,12 @@ fn runFypp(w: *Worker, a: Allocator, job: *const Job, origin: []const u8, input:
         },
         else => return e,
     };
-    if (r.term.success()) return out;
+    if (r.term.success()) {
+        // until a fypp release has --cpp-resync (#1001)
+        const text = fsio.readFile(io, a, out, .limited(256 * 1024 * 1024)) catch return out;
+        try fsio.writeFile(io, out, try fypp_resync.resync(a, text));
+        return out;
+    }
     const output = try std.mem.concat(a, u8, &.{ r.stdout, "\n", r.stderr });
     self.log.debug("compiler_fypp {s}: {s}", .{ origin, output });
     if (report) {

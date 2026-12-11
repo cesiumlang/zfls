@@ -109,6 +109,8 @@ test "a log file in place of a regular file; none through a link" {
     try tmp.dir.writeFile(io, .{ .sub_path = "victim.txt", .data = "keep" });
     var log = Logger.init(io);
     defer log.deinit();
+    // the file only: a test's stderr shows in `zig build test` as a failure would
+    log.stderr_level = .off;
     // an old log is replaced
     try tmp.dir.writeFile(io, .{ .sub_path = "old.log", .data = "old text" });
     log.openFile(io, try std.Io.Dir.path.join(arena.allocator(), &.{ root, "old.log" }));

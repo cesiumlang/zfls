@@ -412,4 +412,7 @@ test "TAB-format lines (DEC's tab source form)" {
     try testing.expect(detectFixedFormat(&.{"\tINTEGER I"}));
     try testing.expect(!detectFixedFormat(&.{ "\tI = 1", " x = 1" }));
     try testing.expect(!detectFixedFormat(&.{"\tcall f(a, &"}));
+    // a comment line ending in & is no free-form continuation
+    // (hansec/fortran-language-server#81)
+    try testing.expect(detectFixedFormat(&.{ "C     see the note below &", "*     and this one &", "      X = 1" }));
 }

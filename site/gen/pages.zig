@@ -3,6 +3,7 @@
 //! site/gen/pages.zig (chasingdaylight/skein@1e2695e).
 
 const std = @import("std");
+const sysinfo = @import("builtin");
 const content = @import("content.zig");
 const plain = @import("plain.zig");
 
@@ -71,7 +72,8 @@ pub fn place(arena: std.mem.Allocator, groups: []const Group, pages: []Page) err
             page.nav_title = found.entry.title;
             page.sortorder = orders.get(within).?;
         } else if (!std.mem.eql(u8, within, "index")) {
-            std.debug.print("warning: {s}: not in pages.txt\n", .{page.slug});
+            // (not in tests: their stderr shows in `zig build test` as a failure would)
+            if (!sysinfo.is_test) std.debug.print("warning: {s}: not in pages.txt\n", .{page.slug});
         }
         try all.append(arena, page.*);
     }

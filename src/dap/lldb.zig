@@ -81,6 +81,7 @@ pub fn start(s: *Session, a: Allocator, configured: ?[]const u8) !?[]const u8 {
     if (builtin.target.os.tag == .windows) if (try lldb_windows.refusal(a, s.io, s.environ, exe)) |why| return why;
     const env = try a.create(std.process.Environ.Map);
     env.* = try s.environ.clone(a);
+    if (builtin.target.os.tag == .windows) try lldb_windows.inProcess(env);
     return gdb.spawn(s, a, &.{exe}, env, true);
 }
 

@@ -17,6 +17,10 @@ const field = ir_text.field;
 const number = ir_text.number;
 const splitLines = ir_text.splitLines;
 const word = ir_text.word;
+const isValue = ir_text.isValue;
+const isInstruction = ir_text.isInstruction;
+const isRecord = ir_text.isRecord;
+const callee = ir_text.callee;
 const fixed_indent = @import("../fixed_indent.zig");
 const objects = @import("../objects.zig");
 const parser = @import("../parser.zig");
@@ -25,14 +29,30 @@ const patterns = @import("../patterns.zig");
 /// A statement's place, 1-based
 pub const Stmt = struct { line: usize, col: usize };
 
-/// A procedure or main program of the source, with its own output
-/// statements (not those of the procedures it contains)
-pub const Proc = struct { name: []const u8, sline: usize, program: bool, stmts: []const Stmt };
+/// A procedure or main program of the source, with its own statements
+/// `S` (not those of the procedures it contains)
+pub fn Unit(comptime S: type) type {
+    return struct { name: []const u8, sline: usize, program: bool, stmts: []const S };
+}
+
+/// A procedure with its own output statements
+pub const Proc = Unit(Stmt);
 
 /// The PRINT and WRITE statements of a source's lines, also those of a
 /// one-line IF
 pub fn outputStatements(a: Allocator, lines: []const []const u8, fixed: bool) ![]const Stmt {
     var out: std.ArrayList(Stmt) = .empty;
+    for (try statementStarts(a, lines, fixed)) |s| if (isOutput(s.code)) try out.append(a, .{ .line = s.line, .col = s.col });
+    return out.items;
+}
+
+/// A statement's place, 1-based, and its code to the end of its line
+pub const Start = struct { line: usize, col: usize, code: []const u8 };
+
+/// Where the statements of a source's lines start (not in comments or
+/// preprocessor lines)
+pub fn statementStarts(a: Allocator, lines: []const []const u8, fixed: bool) ![]const Start {
+    var out: std.ArrayList(Start) = .empty;
     var quote: u8 = 0;
     var continues = false;
     for (lines, 0..) |raw, i| {
@@ -51,7 +71,7 @@ pub fn outputStatements(a: Allocator, lines: []const []const u8, fixed: bool) ![
         } else if (std.mem.trimStart(u8, line, " \t").len > 0 and std.mem.trimStart(u8, line, " \t")[0] == '#') continue;
         if (first) quote = 0;
         const scan = try statements(a, code, quote, first);
-        for (scan.starts) |s| if (isOutput(code[s..])) try out.append(a, .{ .line = i + 1, .col = offset + s + 1 });
+        for (scan.starts) |s| try out.append(a, .{ .line = i + 1, .col = offset + s + 1, .code = code[s..] });
         quote = scan.quote;
         continues = !fixed and scan.amp;
         if (!fixed and !scan.amp) quote = 0;
@@ -114,7 +134,7 @@ fn isOutput(s_in: []const u8) bool {
 }
 
 /// The `)` that closes the `(` at `s[0]`, outside character literals
-fn closeParen(s: []const u8) ?usize {
+pub fn closeParen(s: []const u8) ?usize {
     var depth: usize = 0;
     var quote: u8 = 0;
     for (s, 0..) |c, i| {
@@ -151,20 +171,20 @@ pub fn ofSource(a: Allocator, io: std.Io, path: []const u8, text: []const u8) ![
 }
 
 pub fn ofParsed(a: Allocator, file: *const parser.FortranFile, ast: *const objects.Ast) ![]const Proc {
-    return procedures(a, ast, try outputStatements(a, file.editLines(), file.fixed));
+    return procedures(Stmt, a, ast, try outputStatements(a, file.editLines(), file.fixed));
 }
 
 /// The procedures and main programs of `ast`, each with the statements
 /// of `stmts` in it and in none it contains
-pub fn procedures(a: Allocator, ast: *const objects.Ast, stmts: []const Stmt) ![]const Proc {
+pub fn procedures(comptime S: type, a: Allocator, ast: *const objects.Ast, stmts: []const S) ![]const Unit(S) {
     var units: std.ArrayList(*objects.Obj) = .empty;
     for (ast.scope_list.items) |sc| switch (sc.kind) {
         .program, .subroutine, .function => if (sc.sline > 0 and sc.eline >= sc.sline) try units.append(a, sc),
         else => {},
     };
-    var out: std.ArrayList(Proc) = .empty;
+    var out: std.ArrayList(Unit(S)) = .empty;
     for (units.items) |u| {
-        var own: std.ArrayList(Stmt) = .empty;
+        var own: std.ArrayList(S) = .empty;
         for (stmts) |st| {
             if (st.line < u.sline or st.line > u.eline) continue;
             // the innermost unit holding it
@@ -239,20 +259,7 @@ pub fn patch(a: Allocator, ir: []const u8, procs: []const Proc) ![]const u8 {
             }
         }
     }
-    var out: std.ArrayList(u8) = .empty;
-    for (lines, assigned) |l, n| {
-        if (n) |id| {
-            const at = std.mem.findLast(u8, l, ", !dbg !").? + ", !dbg !".len;
-            var e = at;
-            while (e < l.len and std.ascii.isDigit(l[e])) e += 1;
-            try out.print(a, "{s}{d}{s}\n", .{ l[0..at], id, l[e..] });
-        } else {
-            try out.appendSlice(a, l);
-            try out.append(a, '\n');
-        }
-    }
-    try out.appendSlice(a, added.items);
-    return out.items;
+    return ir_text.rewrite(a, lines, assigned, null, added.items);
 }
 
 /// The first instruction of the statement of the call at `j`: the
@@ -285,26 +292,9 @@ fn groupStart(lines: []const []const u8, fn_start: usize, j: usize) usize {
     return s;
 }
 
-/// A value computed without effects: `%x = load ...`, not a call
-fn isValue(l: []const u8) bool {
-    const t = std.mem.trimStart(u8, l, " ");
-    if (t.len == 0 or t[0] != '%') return false;
-    const eq = std.mem.find(u8, t, " = ") orelse return false;
-    const op = word(t[eq + 3 ..]);
-    return !std.mem.eql(u8, op, "call") and !std.mem.eql(u8, op, "alloca") and !std.mem.eql(u8, op, "invoke");
-}
-
-fn isInstruction(l: []const u8) bool {
-    return l.len > 2 and l[0] == ' ' and !isRecord(l) and std.mem.trimStart(u8, l, " ").len > 0 and std.mem.trimStart(u8, l, " ")[0] != ';';
-}
-
-/// `#dbg_declare(...)` and the like
-fn isRecord(l: []const u8) bool {
-    return std.mem.startsWith(u8, std.mem.trimStart(u8, l, " "), "#dbg_");
-}
-
-pub fn matching(procs: []const Proc, sp: Subprogram) ?Proc {
-    for (procs) |p| {
+/// The unit of `units` that is `sp`'s
+pub fn matching(units: anytype, sp: Subprogram) ?@typeInfo(@TypeOf(units)).pointer.child {
+    for (units) |p| {
         if (p.sline != sp.line) continue;
         if (std.ascii.eqlIgnoreCase(p.name, sp.name) or (p.program and std.mem.eql(u8, sp.name, "main"))) return p;
         // a copy LFortran made for its arguments' types: `work_real____0_...`
@@ -316,15 +306,6 @@ pub fn matching(procs: []const Proc, sp: Subprogram) ?Proc {
 fn isOne(names: []const []const u8, name: []const u8) bool {
     for (names) |n| if (std.mem.eql(u8, n, name)) return true;
     return false;
-}
-
-/// The function an instruction calls: `call void @f(...)`
-fn callee(l: []const u8) ?[]const u8 {
-    if (!isInstruction(l)) return null;
-    const c = std.mem.find(u8, l, "call ") orelse return null;
-    const at = std.mem.findScalarPos(u8, l, c, '@') orelse return null;
-    const open = std.mem.findScalarPos(u8, l, at, '(') orelse return null;
-    return l[at + 1 .. open];
 }
 
 const testing = std.testing;

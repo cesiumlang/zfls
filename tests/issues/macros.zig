@@ -174,3 +174,76 @@ test "a variable named like a macro in a file that is not preprocessed is a vari
     try std.testing.expect(endsWith(d.uri, "v.f90"));
     try std.testing.expectEqual(@as(i64, 3), d.line);
 }
+
+test "#297 blanks around # in directives, and function-like macros naming type-bound procedures" {
+    // the fixture of fortls#350, which json-fortran's json_macros.inc inspired
+    const src = [_]h.File{
+        .{ .name = "indent.h", .text =
+        \\          # define SPACING_TEST
+        \\  #    define FILE_ENCODING ,encoding='UTF-8'
+        \\
+        \\#   ifdef __GFORTRAN__
+        \\#     define MAYBEWRAP(PROCEDURE) PROCEDURE , wrap_/**/PROCEDURE
+        \\#   else
+        \\#   define MAYBEWRAP(PROCEDURE) PROCEDURE
+        \\# endif
+        \\
+        \\#     define MACROARGS( x , y ) x + y
+        \\
+        },
+        .{ .name = "p.F90", .text =
+        \\program preprocessor_spacing_arg_defs
+        \\  implicit none
+        \\
+        \\  #include "indent.h"
+        \\
+        \\  type :: test_type
+        \\    private
+        \\      integer, public :: test_int
+        \\
+        \\    contains
+        \\      generic, public :: set_test => MAYBEWRAP(test_type_set_test)
+        \\      procedure :: MAYBEWRAP(test_type_set_test)
+        \\
+        \\  end type test_type
+        \\
+        \\  type(test_type) :: the_test
+        \\  integer :: argtest
+        \\
+        \\  INTEGER (KIND=4), PARAMETER :: C_LONG = 4
+        \\
+        \\  call the_test%set_test()
+        \\
+        \\  argtest = MACROARGS(the_test%test_int, C_LONG)
+        \\
+        \\contains
+        \\  subroutine test_type_set_test(me)
+        \\    implicit none
+        \\    class(test_type), intent(inout) :: me
+        \\    me%test_int = 3
+        \\  end subroutine test_type_set_test
+        \\
+        \\  subroutine wrap_test_type_set_test(me)
+        \\    implicit none
+        \\    class(test_type), intent(inout) :: me
+        \\    me%test_int = 5
+        \\  end subroutine wrap_test_type_set_test
+        \\end program preprocessor_spacing_arg_defs
+        \\
+        },
+    };
+    const w = try h.Workspace.init(&src, .{});
+    defer w.deinit();
+    try h.check(297, .fixed, blk: {
+        const hovers = [_][3][]const u8{
+            .{ "MAYBEWRAP(test_type_set_test)\n", "MAYBEWRAP", "#define MAYBEWRAP(PROCEDURE) PROCEDURE" },
+            .{ "set_test()", "set_test", "SUBROUTINE test_type_set_test()" },
+            .{ "MACROARGS(the_test", "MACROARGS", "#define MACROARGS(x, y) x + y" },
+        };
+        for (hovers) |c| {
+            const text = (try w.hover("p.F90", w.pos("p.F90", c[0], 0, 0))) orelse break :blk h.unmet("no hover on {s}", .{c[1]});
+            if (std.mem.find(u8, text, c[2]) == null) break :blk h.unmet("hover on {s}: {s}", .{ c[1], text });
+        }
+        break :blk {};
+    });
+}

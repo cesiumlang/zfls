@@ -14,11 +14,16 @@ const Allocator = std.mem.Allocator;
 const Value = std.json.Value;
 const zfls = @import("zfls");
 const schema = @import("dap_schema.zig");
+const Group = zfls.server_process_group;
 
 pub const Client = struct {
     io: Io,
     gpa: Allocator,
     child: std.process.Child,
+    /// The adapter and what it starts, killed at the end: a program the
+    /// debugger did not end, and the processes that program started
+    /// (libcaf_shmem's images, #999)
+    group: Group,
     /// Messages received (under `mutex`)
     arena: std.heap.ArenaAllocator,
     mutex: Io.Mutex = .init,
@@ -47,17 +52,25 @@ pub const Client = struct {
     /// `start`, with the adapter's environment `env` (else this one's)
     pub fn startEnv(io: Io, gpa: Allocator, argv: []const []const u8, env: ?*const std.process.Environ.Map) !*Client {
         const c = try gpa.create(Client);
-        c.* = .{
-            .io = io,
-            .gpa = gpa,
-            .arena = .init(gpa),
-            .child = try std.process.spawn(io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .create_no_window = true, .environ_map = env }),
-        };
+        errdefer gpa.destroy(c);
+        const child = try std.process.spawn(io, .{
+            .argv = argv,
+            .stdin = .pipe,
+            .stdout = .pipe,
+            .create_no_window = true,
+            .environ_map = env,
+            .pgid = Group.spawn_options.pgid,
+            .start_suspended = Group.spawn_options.start_suspended,
+        });
+        c.* = .{ .io = io, .gpa = gpa, .arena = .init(gpa), .child = child, .group = Group.adopt(&child) };
         c.thread = try std.Thread.spawn(.{}, read, .{c});
         return c;
     }
 
     pub fn deinit(c: *Client) void {
+        // before the join: an adapter still running holds the reader
+        c.group.kill();
+        c.group.close();
         if (c.thread) |t| t.join();
         c.responses.deinit(c.gpa);
         c.events.deinit(c.gpa);

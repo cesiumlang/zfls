@@ -145,14 +145,20 @@ fn imagesApart(io: Io, gpa: Allocator, argv: []const []const u8, fc: []const u8,
         defer c.deinit();
         defer c.end(true);
         _ = try c.request("initialize", .{ .adapterID = "fortran", .linesStartAt1 = true, .pathFormat = "path" });
-        const launched = try c.send("launch", .{ .program = exe, .cwd = dir });
+        // two images, not one per core: fewer to fail to map their memory and hang (#999)
+        const launched = try c.send("launch", .{ .program = exe, .cwd = dir, .env = .{ .GFORTRAN_NUM_IMAGES = "2" } });
         _ = try c.event("initialized");
         _ = try c.request("configurationDone", .{});
         _ = try Client.bodyOf(try c.response(launched, "launch"), "launch");
-        _ = try c.event("exited");
+        const shmem = std.mem.eql(u8, lib, "shmem");
+        // libcaf_shmem on Windows can hang (#999); the note came before the launch's response
+        if (c.event("exited")) |_| {} else |e| {
+            if (e != error.Timeout or !shmem) return e;
+            std.debug.print("note: -lcaf_shmem: the program did not end, as libcaf_shmem's at times (#999)\n", .{});
+        }
         const said = try c.outputText(a);
         const told = std.mem.find(u8, said, "processes of their own") != null and std.mem.find(u8, said, "-lcaf_single") != null;
-        try check(told == std.mem.eql(u8, lib, "shmem"), "-lcaf_{s}: the launch {s} that the images are not followed", .{ lib, if (told) "said" else "did not say" });
+        try check(told == shmem, "-lcaf_{s}: the launch {s} that the images are not followed", .{ lib, if (told) "said" else "did not say" });
     }
 }
 

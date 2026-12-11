@@ -121,7 +121,7 @@ pub fn main(init: std.process.Init) !u8 {
     std.debug.print("{s}, {s}\n", .{ setup.program, lldb_dap });
 
     var failed = false;
-    inline for (.{ .{ "a session", walkThrough }, .{ "stopping at the start", atEntry }, .{ "ERROR STOP, not STOP", errorStop }, .{ "gfortran's runtime errors and stops", gfortranRuntime }, .{ "attaching", attach }, .{ "a terminal", terminal } }) |t| {
+    inline for (.{ .{ "a session", walkThrough }, .{ "stopping at the start", atEntry }, .{ "ERROR STOP, not STOP", errorStop }, .{ "LFortran's statements of no line (#1002)", dap_lfortran.control }, .{ "gfortran's runtime errors and stops", gfortranRuntime }, .{ "attaching", attach }, .{ "a terminal", terminal } }) |t| {
         std.debug.print("-- {s}\n", .{t[0]});
         t[1](io, init.gpa, setup) catch |e| {
             std.debug.print("{s}: {s}\n", .{ t[0], @errorName(e) });
@@ -369,8 +369,9 @@ fn attach(io: Io, gpa: Allocator, setup: Setup) !void {
     var stack = items(try c.request("stackTrace", .{ .threadId = int(stopped, "threadId") orelse thread }), "stackFrames");
     var ours = programFrame(stack);
     // on Windows the thread that stops is the debugger's, made for the
-    // pause: the program's frame is in one of the others
-    if (ours == .null and builtin.target.os.tag == .windows) for (threads) |t| {
+    // pause: the program's frame is in one of the others, listed again (a
+    // thread of the list before the pause can have ended)
+    if (ours == .null and builtin.target.os.tag == .windows) for (items(try c.request("threads", .{}), "threads")) |t| {
         const other = items(try c.request("stackTrace", .{ .threadId = int(t, "id").? }), "stackFrames");
         ours = programFrame(other);
         if (ours != .null) {

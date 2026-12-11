@@ -1,0 +1,85 @@
+# Publishes a release's conda packages to the prefix.dev channel of the
+# repository variable PREFIX_DEV_CHANNEL (its URL: https://prefix.dev/NAME),
+# until conda-forge has zfls (#945).
+#
+# prefix.dev trusts this workflow by its file name (trusted publishing: the
+# channel's Repository Access names cesiumlang/zfls and prefix-dev.yml), so
+# no key is kept here, and each upload carries a sigstore attestation signed
+# by this workflow, which the channel requires. The channel's files are
+# immutable: a version is published once, from the release's own packages.
+# The CI workflow starts it after publishing a release; it can also be run by
+# hand (Actions > Publish to prefix.dev > Run workflow) to publish, or finish
+# publishing, any released version.
+name: Publish to prefix.dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version to publish, without the v (e.g. 0.2.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: prefix-dev-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  # as ci.yml's, pinned by version and by the asset's checksum
+  RATTLER_BUILD_VERSION: v0.76.1
+  RATTLER_BUILD_SHA256: 38359a75f4a880442432923d6e984d349bb4134d330edd712eb1cfb2fa80581a
+
+jobs:
+  publish:
+    name: Publish zfls v${{ inputs.version }} to prefix.dev
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ vars.PREFIX_DEV_CHANNEL }}
+    steps:
+      # only for download_pinned.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/workflows/download_pinned.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Install rattler-build
+        run: |
+          if [ -z "$CHANNEL" ]; then
+            echo "::error::the repository variable PREFIX_DEV_CHANNEL is not set"
+            exit 1
+          fi
+          dir="$RUNNER_TEMP/rattler-build"
+          mkdir -p "$dir"
+          sh .github/workflows/download_pinned.sh "https://github.com/prefix-dev/rattler-build/releases/download/$RATTLER_BUILD_VERSION/rattler-build-x86_64-unknown-linux-musl" \
+            "$RATTLER_BUILD_SHA256" "$dir/rattler-build"
+          echo "$dir" >> "$GITHUB_PATH"
+
+      # The release's packages, checked against its SHA256SUMS, under their
+      # own names (zfls-0.6.1-hb0f4dca_0.conda), which the release's
+      # zfls-v0.6.1-conda-linux-64.conda and the like do not keep
+      - name: Download the release's conda packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern "zfls-v$VERSION-conda-*.conda" --pattern SHA256SUMS
+          (cd release && sha256sum --check --ignore-missing SHA256SUMS)
+          n=$(find release -name '*.conda' | wc -l)
+          if [ "$n" -ne 5 ]; then
+            echo "::error::$n conda packages in release v$VERSION, not one for each of the 5 platforms"
+            exit 1
+          fi
+          for f in release/*.conda; do
+            name=$(rattler-build package inspect --json "$f" | jq -r '.index | "\(.subdir)/\(.name)-\(.version)-\(.build).conda"')
+            mkdir -p "packages/$(dirname "$name")"
+            mv "$f" "packages/$name"
+          done
+          find packages -name '*.conda' | sort
+
+      - name: Publish
+        run: rattler-build publish packages/*/*.conda --to "$CHANNEL" --generate-attestation

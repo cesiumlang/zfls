@@ -33,8 +33,9 @@ fn wordEnd(line: []const u8, from: usize) usize {
 }
 
 /// The conditional compilation directive of `line`, or null. The prefix is
-/// `!DEC$` or `!DIR$` in any case; in fixed form `!`, `C`, `c` or `*` in
-/// column 1 (`CDEC$`), in free form `!` after blanks.
+/// `!DEC$`, `!DIR$` or `!MS$` (Microsoft Fortran's, which ifx honors too)
+/// in any case; in fixed form `!`, `C`, `c` or `*` in column 1 (`CDEC$`),
+/// in free form `!` after blanks.
 pub fn directive(fixed: bool, line: []const u8) ?Directive {
     var i: usize = 0;
     if (fixed) {
@@ -45,10 +46,10 @@ pub fn directive(fixed: bool, line: []const u8) ?Directive {
         if (i >= line.len or line[i] != '!') return null;
         i += 1;
     }
-    if (line.len < i + 4) return null;
-    const prefix = line[i .. i + 4];
-    if (!std.ascii.eqlIgnoreCase(prefix, "dec$") and !std.ascii.eqlIgnoreCase(prefix, "dir$")) return null;
-    i = skipBlanks(line, i + 4);
+    const prefix_len: usize = for ([_][]const u8{ "dec$", "dir$", "ms$" }) |p| {
+        if (std.ascii.startsWithIgnoreCase(line[i..], p)) break p.len;
+    } else return null;
+    i = skipBlanks(line, i + prefix_len);
     const kw_end = wordEnd(line, i);
     const kw = line[i..kw_end];
     var rest_at = kw_end;
@@ -244,6 +245,11 @@ test "the directives, in either form" {
     try testing.expectEqual(Kind.if_, D.kind(true, "CDEC$ IF DEFINED(X)").?);
     try testing.expectEqual(Kind.endif, D.kind(true, "*DIR$ ENDIF").?);
     try testing.expectEqual(Kind.else_, D.kind(true, "!DEC$ ELSE").?);
+    // Microsoft Fortran's prefix, which ifx honors (fortls#341)
+    try testing.expectEqual(Kind.if_, D.kind(false, "!MS$ IF DEFINED(X)").?);
+    try testing.expectEqual(Kind.define, D.kind(false, "  !ms$ define X").?);
+    try testing.expectEqual(Kind.endif, D.kind(true, "CMS$ ENDIF").?);
+    try testing.expectEqual(@as(?Kind, null), D.kind(false, "!MSX IF DEFINED(X)"));
     // other directives and comments
     try testing.expectEqual(@as(?Kind, null), D.kind(false, "!DIR$ ATTRIBUTES DLLEXPORT :: f"));
     try testing.expectEqual(@as(?Kind, null), D.kind(false, "!DIR$ IVDEP"));

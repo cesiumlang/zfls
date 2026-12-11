@@ -34,7 +34,7 @@ In PowerShell on Windows:
 irm https://raw.githubusercontent.com/cesiumlang/zfls/main/packaging/install.ps1 | iex
 ```
 
-[Installing](docs/installing.md) has the options, the macOS package and how to verify a release; [Editors](docs/editors.md) how to start zfls from Neovim, Helix, Emacs, Sublime Text, Kate and Zed; [Configuration](docs/configuration.md) the `.zflsrc` file.
+[Installing](docs/installing.md) has the options, the macOS package, the conda package (pixi or conda) and how to verify a release; [Editors](docs/editors.md) how to start zfls from Neovim, Helix, Emacs, Sublime Text, Kate and Zed; [Configuration](docs/configuration.md) the `.zflsrc` file.
 
 ## Building
 

@@ -3,7 +3,9 @@
 //! as `zfls build-command` answers, with `zfls lfortran-ir` (CodeView
 //! through LFortran's IR, clang and lld-link with the ifx kit, #176), and a
 //! session on it (#185): a breakpoint on a line, the stack, the program's
-//! integer scalars. clang and lld-link are the PATH's.
+//! integer scalars; tests/dap/grid.f90's variables, and tests/dap/control.f90's
+//! breakpoints on the statements LFortran gives no line (#1002). clang and
+//! lld-link are the PATH's.
 
 const std = @import("std");
 const Io = std.Io;
@@ -18,6 +20,7 @@ const int = dap.int;
 const items = dap.items;
 const check = dap.check;
 const w = @import("dap_windows.zig");
+const dap_lfortran = @import("dap_lfortran.zig");
 
 pub fn run(io: Io, gpa: Allocator, a: Allocator, environ: *const std.process.Environ.Map, exe_zfls: []const u8, lfortran: []const u8, tmp: []const u8, kit: []const u8) !u8 {
     const count = (build(io, a, environ, exe_zfls, lfortran, tmp, kit, "count") catch return 1) orelse return 0;
@@ -41,6 +44,12 @@ pub fn run(io: Io, gpa: Allocator, a: Allocator, environ: *const std.process.Env
             return 1;
         };
     }
+    // statements LFortran gives no line of their own (#1002)
+    const control = (build(io, a, environ, exe_zfls, lfortran, tmp, kit, "control") catch return 1) orelse return 0;
+    dap_lfortran.controlLines(io, gpa, &.{ exe_zfls, "dap" }, control.exe, control.src, control.text, tmp) catch |e| {
+        std.debug.print("zfls dap, LFortran's control.f90: {s}\n", .{@errorName(e)});
+        return 1;
+    };
     std.debug.print("zfls dap on LFortran's program: all good\n", .{});
     return 0;
 }
