@@ -23,9 +23,6 @@ pub fn build(b: *std.Build) !void {
     if (profiling) {
         mod.omit_frame_pointer = false;
         mod.strip = false;
-    } else if (optimize != .debug) {
-        // Releases ship no debug info on any platform (no DWARF, no PDB)
-        mod.strip = true;
     }
 
     const intrinsic_docs_tests = addIntrinsicDocs(b, mod);
