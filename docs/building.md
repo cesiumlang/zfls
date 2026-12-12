@@ -10,6 +10,8 @@ zig build -Doptimize=fast
 
 The executable is `zig-out/bin/zfls` (`zfls.exe` on Windows). `zig build` also generates the API documentation in `zig-out/docs`; `zig build bin` installs only the executable.
 
+Builds keep their debug info, so that a crash prints its trace with function names, files and lines: inside the executable on Linux, in `zfls.pdb` beside it on Windows. On macOS the linker leaves it in the build's object files; `-Ddsymutil=PATH` (LLVM's or Xcode's `dsymutil`) collects it into `zfls.dSYM` beside the executable, where a crash trace finds it. Releases ship these files with zfls.
+
 Each release also publishes `zfls-v<version>-src.tar.gz`, the sources with its submodules included (`zig build source-archive -- [OUT_DIR]`), and `zfls-v<version>-conda-recipe.yaml`, the conda-forge recipe that builds it. `zig build conda-recipe -- --release ARCHIVE OUT_DIR` writes that recipe from the template in `packaging/conda-forge` (`--local` instead builds from the archive itself). CI builds and tests the recipe on Linux, macOS and Windows for every change. The packages it builds are published with the release, as `zfls-v<version>-conda-<subdir>.conda` (`linux-64`, `linux-aarch64`, `osx-64`, `osx-arm64`, `win-64`). Until conda-forge has zfls, "Publish to prefix.dev" (`.github/workflows/prefix-dev.yml`), which the release job starts while the `PREFIX_DEV_CHANNEL` repository variable names a channel, publishes them there under their own names, with prefix.dev's trusted publishing (the channel's settings name this repository and that workflow file) and a sigstore attestation of each. It can be run by hand, on `main`, for any released version.
 
 ## VS Code extension
