@@ -25,11 +25,25 @@ requirements:
     # what records the minimum macOS version it is built for
     - if: osx
       then: ${{ stdlib('c') }}
+    # dsymutil, for zfls.dSYM (build.sh)
+    - if: osx
+      then: llvm-tools
 
 tests:
   - package_contents:
       bin:
         - zfls
+  # the debug info of crash traces (on Linux inside zfls)
+  - if: osx
+    then:
+      - package_contents:
+          files:
+            - bin/zfls.dSYM/Contents/Resources/DWARF/zfls
+  - if: win
+    then:
+      - package_contents:
+          files:
+            - Library/bin/zfls.pdb
   - script:
       - zfls --help
       - zfls --version

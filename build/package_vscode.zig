@@ -97,13 +97,18 @@ fn vsixPath(a: Allocator, dist: []const u8, version: []const u8, platform: []con
 }
 
 /// Where `path`, a file or directory of the release archive `name`, goes in
-/// bin/, if it does: the zfls binary, and the ifx kit next to it, which
-/// `zfls setup-ifx` finds there (x86_64 Windows only)
+/// bin/, if it does: the zfls binary with its debug info (zfls.pdb,
+/// zfls.dSYM), and the ifx kit next to it, which `zfls setup-ifx` finds
+/// there (x86_64 Windows only)
 fn binPath(name: []const u8, path: []const u8) ?[]const u8 {
     if (!std.mem.startsWith(u8, path, name) or path.len <= name.len or path[name.len] != '/') return null;
     const sub = path[name.len + 1 ..];
-    if (std.mem.eql(u8, sub, "zfls") or std.mem.eql(u8, sub, "zfls.exe")) return sub;
-    if (std.mem.eql(u8, sub, "ifx-kit/") or std.mem.startsWith(u8, sub, "ifx-kit/")) return sub;
+    for ([_][]const u8{ "zfls", "zfls.exe", "zfls.pdb" }) |f| {
+        if (std.mem.eql(u8, sub, f)) return sub;
+    }
+    for ([_][]const u8{ "ifx-kit/", "zfls.dSYM/" }) |dir| {
+        if (std.mem.startsWith(u8, sub, dir)) return sub;
+    }
     return null;
 }
 
@@ -144,9 +149,9 @@ fn extractBinary(io: Io, a: Allocator, dist: Io.Dir, name: []const u8, ext: Io.D
         while (try it.next()) |f| {
             if (f.kind != .file) continue;
             const sub = binPath(name, f.name) orelse continue;
-            if (!std.mem.eql(u8, sub, "zfls")) continue;
-            found = true;
-            const out = try createFile(io, bin, sub, .executable_file);
+            const exe = std.mem.eql(u8, sub, "zfls");
+            found = found or exe;
+            const out = try createFile(io, bin, sub, if (exe) .executable_file else .default_file);
             defer out.close(io);
             var wbuf: [64 << 10]u8 = undefined;
             var fw = out.writer(io, &wbuf);
@@ -170,7 +175,9 @@ test binPath {
     try testing.expectEqualStrings("zfls", binPath(name, name ++ "/zfls").?);
     try testing.expectEqualStrings("ifx-kit/", binPath(name, name ++ "/ifx-kit/").?);
     try testing.expectEqualStrings("ifx-kit/lib/x.lib", binPath(name, name ++ "/ifx-kit/lib/x.lib").?);
-    try testing.expect(binPath(name, name ++ "/zfls.pdb") == null);
+    try testing.expectEqualStrings("zfls.pdb", binPath(name, name ++ "/zfls.pdb").?);
+    try testing.expectEqualStrings("zfls.dSYM/Contents/Info.plist", binPath(name, name ++ "/zfls.dSYM/Contents/Info.plist").?);
+    try testing.expect(binPath(name, name ++ "/zfls.dSYMx") == null);
     try testing.expect(binPath(name, name ++ "/LICENSE") == null);
     try testing.expect(binPath(name, name ++ "/") == null);
     try testing.expect(binPath(name, name ++ "x/zfls.exe") == null);
@@ -191,12 +198,13 @@ test extractBinary {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    // a release archive of a Linux target: zfls only, executable
-    const name = "zfls-v0.4.0-x86_64-linux";
+    // a release archive of a macOS target: zfls, executable, and its dSYM
+    const name = "zfls-v0.4.0-aarch64-macos";
     var tar: Io.Writer.Allocating = .init(a);
     var tw: std.tar.Writer = .{ .underlying_writer = &tar.writer };
     try tw.writeFileBytes(name ++ "/LICENSE", "license\n", .{});
     try tw.writeFileBytes(name ++ "/zfls", "binary", .{ .mode = 0o755 });
+    try tw.writeFileBytes(name ++ "/zfls.dSYM/Contents/Resources/DWARF/zfls", "dwarf", .{});
     try tw.finishPedantically();
     var gz: Io.Writer.Allocating = try .initCapacity(a, 1 << 16);
     var window: [flate.max_window_len]u8 = undefined;
@@ -207,13 +215,14 @@ test extractBinary {
 
     try extractBinary(io, a, tmp.dir, name, tmp.dir);
     try testing.expectEqualStrings("binary", try tmp.dir.readFileAlloc(io, "bin/zfls", a, .limited(1 << 10)));
+    try testing.expectEqualStrings("dwarf", try tmp.dir.readFileAlloc(io, "bin/zfls.dSYM/Contents/Resources/DWARF/zfls", a, .limited(1 << 10)));
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "bin/LICENSE", .{}));
     if (Io.File.Permissions.has_executable_bit) {
         const st = try tmp.dir.statFile(io, "bin/zfls", .{});
         try testing.expect(@backingInt(st.permissions) & 0o100 != 0);
     }
 
-    // a release archive of x86_64 Windows: zfls.exe and the ifx kit
+    // a release archive of x86_64 Windows: zfls.exe, its PDB and the ifx kit
     const win = "zfls-v0.4.0-x86_64-windows";
     const entries = [_]struct { []const u8, []const u8 }{
         .{ win ++ "/", "" },
@@ -228,7 +237,7 @@ test extractBinary {
     try extractBinary(io, a, tmp.dir, win, tmp.dir);
     try testing.expectEqualStrings("exe", try tmp.dir.readFileAlloc(io, "bin/zfls.exe", a, .limited(1 << 10)));
     try testing.expectEqualStrings("lib", try tmp.dir.readFileAlloc(io, "bin/ifx-kit/lib/kernel32.lib", a, .limited(1 << 10)));
-    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "bin/zfls.pdb", .{}));
+    try testing.expectEqualStrings("pdb", try tmp.dir.readFileAlloc(io, "bin/zfls.pdb", a, .limited(1 << 10)));
 }
 
 /// A zip of `entries` (name, data), stored, as `zip -r` writes them (a

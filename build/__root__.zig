@@ -2,6 +2,7 @@ const std = @import("std");
 
 pub const zon = @import("../build.zig.zon");
 pub const rstd = @import("rstd");
+const dsym = @import("dsym.zig");
 
 const rstdbuild = rstd.buildutils;
 const Build = rstdbuild.Build;
@@ -23,9 +24,6 @@ pub fn build(b: *std.Build) !void {
     if (profiling) {
         mod.omit_frame_pointer = false;
         mod.strip = false;
-    } else if (optimize != .debug) {
-        // Releases ship no debug info on any platform (no DWARF, no PDB)
-        mod.strip = true;
     }
 
     const intrinsic_docs_tests = addIntrinsicDocs(b, mod);
@@ -67,6 +65,10 @@ pub fn build(b: *std.Build) !void {
     const bin_step = b.step("bin", "Install zfls without the API documentation");
     bin_step.dependOn(&install_exe.step);
     bin_step.dependOn(&install_sentinel.step);
+    if (dsym.add(b, exe)) |install_dsym| {
+        b.getInstallStep().dependOn(install_dsym);
+        bin_step.dependOn(install_dsym);
+    }
 
     // What ifx needs to link without Visual Studio (Windows x64 packages)
     const kit = @import("ifxkit.zig").add(b);
