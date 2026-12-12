@@ -88,6 +88,8 @@ env:
   FINDENT_VERSION: 4.3.6
   FPRETTIFY_VERSION: 0.3.7
   CLANGD_VERSION: "18"
+  # Ubuntu's LLVM whose dsymutil makes the macOS builds' zfls.dSYM
+  DSYMUTIL_LLVM_VERSION: "18"
   # The conda packages' builder (conda; prefix-dev.yml pins the same),
   # pinned by version and by each asset's checksum
   RATTLER_BUILD_VERSION: v0.76.1
@@ -392,25 +394,46 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: sed -i -E "s/^(\s*\.version = \")[^\"]+(\",)/\1$VERSION\2/" build.zig.zon
 
+      # for the macOS builds' zfls.dSYM (build/dsym.zig)
+      - name: dsymutil
+        run: |
+          for wait in 15 30 60 0; do
+            sudo apt-get update -q && sudo apt-get install -y -q "llvm-$DSYMUTIL_LLVM_VERSION" && break
+            [ "$wait" = 0 ] && exit 1
+            echo "::warning::installing dsymutil failed; retrying in ${wait}s"
+            sleep "$wait"
+          done
+          "/usr/lib/llvm-$DSYMUTIL_LLVM_VERSION/bin/dsymutil" --version
+
       - name: Cross-compile
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          dsymutil="/usr/lib/llvm-$DSYMUTIL_LLVM_VERSION/bin/dsymutil"
           for target in x86_64-linux aarch64-linux x86_64-macos aarch64-macos x86_64-windows aarch64-windows; do
             # macOS 11 and later, rather than Zig's default minimum (15)
             case "$target" in
               *macos) zig_target="$target.11.0" ;;
               *) zig_target=$target ;;
             esac
-            # the binary only (`bin`), without the API documentation
-            zig build bin -Dtarget="$zig_target" -Doptimize=safe --prefix "out/$target"
+            # the binary only (`bin`), without the API documentation; on
+            # macOS with its zfls.dSYM
+            zig build bin -Dtarget="$zig_target" -Doptimize=safe -Ddsymutil="$dsymutil" --prefix "out/$target"
             name="zfls-v$VERSION-$target"
             pkg="pkg/$name"
             mkdir -p "$pkg"
-            # the binary (and its PDB on Windows), not zfls.prerelease
-            for f in zfls zfls.exe zfls.pdb; do
-              if [ -e "out/$target/bin/$f" ]; then cp "out/$target/bin/$f" "$pkg/"; fi
+            # the binary and its debug info (the PDB on Windows, the dSYM on
+            # macOS; DWARF inside it on Linux), not zfls.prerelease
+            for f in zfls zfls.exe zfls.pdb zfls.dSYM; do
+              if [ -e "out/$target/bin/$f" ]; then cp -R "out/$target/bin/$f" "$pkg/"; fi
             done
+            # a crash trace finds the dSYM by the binary's UUID
+            case "$target" in
+              *macos)
+                uuid() { "${dsymutil%/*}/llvm-dwarfdump" --uuid "$1" 2>/dev/null | cut -d' ' -f2; }
+                [ -n "$(uuid "$pkg/zfls")" ] && [ "$(uuid "$pkg/zfls")" = "$(uuid "$pkg/zfls.dSYM/Contents/Resources/DWARF/zfls")" ] ||
+                  { echo "::error::no zfls.dSYM of $target's zfls"; exit 1; } ;;
+            esac
             cp LICENSE "$pkg/"
             cp readme.md "$pkg/README.md"
             # x86_64 Windows: what ifx needs to link without Visual Studio
@@ -699,7 +722,8 @@ jobs:
           security list-keychains -d user -s "$keychain" login.keychain-db
           security find-identity -v
 
-      # One universal zfls (lipo of the two signed binaries, signed again)
+      # One universal zfls (lipo of the two signed binaries, signed again),
+      # and its dSYM for both architectures beside it
       - name: Build the universal binary and the installer
         run: |
           app=$(security find-identity -v | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)
@@ -713,6 +737,12 @@ jobs:
           lipo -info "$root/usr/local/bin/zfls"
           codesign --force --options runtime --timestamp \
             --sign "$app" "$root/usr/local/bin/zfls"
+          dsym="$root/usr/local/bin/zfls.dSYM"
+          dwarf=Contents/Resources/DWARF/zfls
+          cp -R pkg/*-aarch64-macos/zfls.dSYM "$dsym"
+          cp -R pkg/*-x86_64-macos/zfls.dSYM/Contents/Resources/Relocations/. "$dsym/Contents/Resources/Relocations/"
+          lipo -create pkg/*-x86_64-macos/zfls.dSYM/$dwarf pkg/*-aarch64-macos/zfls.dSYM/$dwarf -output "$dsym/$dwarf"
+          lipo -info "$dsym/$dwarf"
           cp LICENSE "$root/usr/local/share/doc/zfls/"
           pkgbuild --root "$root" --identifier com.github.cesiumlang.zfls --version "$VERSION" \
             --install-location / "$RUNNER_TEMP/zfls-component.pkg"
@@ -744,6 +774,9 @@ jobs:
           pkgutil --expand-full "$pkg" "$RUNNER_TEMP/expanded"
           exe=$(find "$RUNNER_TEMP/expanded" -path '*usr/local/bin/zfls' | head -1)
           "$exe" --version
+          uuids() { dwarfdump --uuid "$1" | cut -d' ' -f2 | sort; }
+          [ "$(uuids "$exe" | wc -l)" -eq 2 ] && [ "$(uuids "$exe")" = "$(uuids "$exe.dSYM/Contents/Resources/DWARF/zfls")" ] ||
+            { echo "::error::the installer's zfls.dSYM is not its zfls's"; exit 1; }
           arch -x86_64 "$exe" --version || echo "::warning::the x86_64 slice did not run here (Rosetta?)"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
